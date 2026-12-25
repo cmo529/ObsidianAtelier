@@ -10,10 +10,7 @@ This guide covers loading Obsidian Atelier in both Roblox executors and Roblox S
 
 Obsidian Atelier ships as a single compiled Luau bundle at `dist/ObsidianAtelier.lua`.
 
-> [!IMPORTANT]
-> `cmo529/ObsidianAtelier` is a **private** repository. Calling `game:HttpGet` on the raw GitHub URL without authentication will return a `404` or `401`. Use one of the three patterns below depending on your setup:
-
-**Option A — Hosted private/public mirror URL:**
+**Option A — Direct Loadstring (Recommended):**
 ```lua
 local Obsidian = loadstring(game:HttpGet(
     "https://raw.githubusercontent.com/cmo529/ObsidianAtelier/main/dist/ObsidianAtelier.lua"
@@ -27,9 +24,6 @@ local Obsidian = loadstring(readfile("ObsidianAtelier.lua"))()
 -- or, if supported:
 local Obsidian = loadfile("ObsidianAtelier.lua")()
 ```
-
-**Option C — Authenticated fetch (private GitHub repo):**
-Use your executor's `request` / `http_request` function with an `Authorization: token <YOUR_TOKEN>` header targeting the raw URL, then pass `response.Body` to `loadstring(...)()`. Never commit personal access tokens into shared scripts.
 
 ---
 
@@ -210,7 +204,7 @@ npm run verify
 
 | Symptom | Cause & Fix |
 | --- | --- |
-| `404` / `401` on `game:HttpGet` | The GitHub repo is private. Load `dist/ObsidianAtelier.lua` via `readfile`/`loadfile`, host the bundle at an accessible URL, or authenticate your request header. |
+| `404` / `401` on `game:HttpGet` | Verify the raw URL points to `main/dist/ObsidianAtelier.lua`, check executor HTTP permissions/network access, or load the bundle locally via `readfile`/`loadfile`. |
 | Duplicate windows after re-run | You omitted `Id` or changed it between runs. Pass a stable `Id` string in `Obsidian:CreateWindow({ Id = "..." })`. |
 | Configs vanish after Studio stop | Expected behavior: Roblox Studio lacks executor filesystem APIs, so `ConfigManager` uses an in-memory fallback table for the session. |
 | Toggle key does nothing | Keybinds intentionally ignore input when `gameProcessedEvent` is true or a `TextBox` is focused. Click outside any input field or verify via `Window:SetToggleKey(Enum.KeyCode.RightShift)`. |

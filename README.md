@@ -33,9 +33,6 @@ A tactile, hardware-inspired **responsive Roblox Luau UI library** built on nati
 
 ## Quickstart
 
-> [!IMPORTANT]
-> The repository `cmo529/ObsidianAtelier` is **private**. Executors cannot fetch `raw.githubusercontent.com` anonymously while it remains private—either authenticate the request with a GitHub token, load a local copy of `dist/ObsidianAtelier.lua` (`loadfile` / `readfile`), or host the compiled bundle privately at your own URL.
-
 ```lua
 local Obsidian = loadstring(game:HttpGet(
     "https://raw.githubusercontent.com/cmo529/ObsidianAtelier/main/dist/ObsidianAtelier.lua"

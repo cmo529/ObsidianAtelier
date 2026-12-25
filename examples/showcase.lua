@@ -3,9 +3,7 @@
     Demonstrates all 10 components, collapsible sections, Flags, ConfigManager,
     live Theme & Accent switching, Notifications, and responsive 4-tab layout.
 
-    NOTE: cmo529/ObsidianAtelier is a private repository. For private use,
-    either host dist/ObsidianAtelier.lua at your own URL, load it locally via
-    loadfile/readfile, or fetch it with an authenticated request header.
+    Loads directly from the public raw GitHub bundle at cmo529/ObsidianAtelier.
 ]]
 
 local Obsidian = loadstring(game:HttpGet(
