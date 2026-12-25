@@ -36,6 +36,7 @@ function Section.new(tab, opts)
 	self._components = {}
 	self._orderCounter = 0
 	self._order = opts._order or 0
+	self._animToken = 0
 	self._destroyed = false
 
 	self.Janitor = Janitor.new()
@@ -257,7 +258,7 @@ function Section.new(tab, opts)
 	if not self._chromeless then
 		Creator.Padding(itemsFrame, 8, 8, 8, 8)
 	end
-	Creator.List(
+	local itemsLayout = Creator.List(
 		itemsFrame,
 		Enum.FillDirection.Vertical,
 		6,
@@ -265,6 +266,7 @@ function Section.new(tab, opts)
 		Enum.VerticalAlignment.Top,
 		Enum.SortOrder.LayoutOrder
 	)
+	self._itemsLayout = itemsLayout
 	self._itemsFrame = itemsFrame
 
 	if self.Window and self.Window.Responsive then
@@ -325,11 +327,20 @@ local function deriveFlag(window, title)
 	if base == "" then
 		return nil
 	end
-	if not window or not window.Flags or window.Flags[base] == nil then
+	local function isTaken(name)
+		if window and window.Flags and window.Flags[name] ~= nil then
+			return true
+		end
+		if window and window.Lib and window.Lib.Flags and window.Lib.Flags[name] ~= nil then
+			return true
+		end
+		return false
+	end
+	if not isTaken(base) then
 		return base
 	end
 	local n = 2
-	while window.Flags[base .. "_" .. tostring(n)] ~= nil do
+	while isTaken(base .. "_" .. tostring(n)) do
 		n = n + 1
 	end
 	return base .. "_" .. tostring(n)
@@ -342,7 +353,12 @@ function Section:_applyAutoFlag(opts, stateful)
 	if opts.Flag == true or (opts.Flag == nil and self.Window and self.Window._autoFlag) then
 		local label = opts.Title or opts.Text
 		if label and label ~= "" then
-			opts.Flag = deriveFlag(self.Window, label)
+			local cloned = {}
+			for k, v in pairs(opts) do
+				cloned[k] = v
+			end
+			cloned.Flag = deriveFlag(self.Window, label)
+			return cloned
 		end
 	end
 	return opts
@@ -522,6 +538,8 @@ function Section:SetCollapsed(collapsed, instant)
 		return
 	end
 	self.Collapsed = collapsed
+	self._animToken = (self._animToken or 0) + 1
+	local myToken = self._animToken
 
 	Animator.Cancel(self._bodyClip)
 	if self._chevron then
@@ -548,7 +566,10 @@ function Section:SetCollapsed(collapsed, instant)
 			return
 		end
 
-		local startH = self._itemsFrame.AbsoluteSize.Y
+		local startH = self._bodyClip.AbsoluteSize.Y
+		if startH <= 0 then
+			startH = self._itemsFrame.AbsoluteSize.Y
+		end
 		self._bodyClip.AutomaticSize = Enum.AutomaticSize.None
 		self._bodyClip.ClipsDescendants = true
 		self._bodyClip.Size = UDim2.new(1, 0, 0, startH)
@@ -559,7 +580,10 @@ function Section:SetCollapsed(collapsed, instant)
 
 		Animator.Tween(self._bodyClip, smoothInfo, {
 			Size = UDim2.new(1, 0, 0, 0),
-		}, function()
+		}, function(playbackState)
+			if playbackState == Enum.PlaybackState.Cancelled or self._animToken ~= myToken then
+				return
+			end
 			if self.Collapsed and not self._destroyed and self._bodyClip then
 				self._bodyClip.Visible = false
 				if self._headerSquare then
@@ -577,6 +601,7 @@ function Section:SetCollapsed(collapsed, instant)
 		if self._headerRule then
 			self._headerRule.Visible = true
 		end
+		local startH = self._bodyClip.Visible and self._bodyClip.AbsoluteSize.Y or 0
 		self._bodyClip.Visible = true
 
 		if instant then
@@ -589,10 +614,20 @@ function Section:SetCollapsed(collapsed, instant)
 			return
 		end
 
-		local targetH = math.max(self._itemsFrame.AbsoluteSize.Y, #self._components * 42 + 16)
+		local padH = self._chromeless and 0 or 16
+		local layoutH = (self._itemsLayout and self._itemsLayout.AbsoluteContentSize.Y > 0)
+			and (self._itemsLayout.AbsoluteContentSize.Y + padH)
+			or 0
+		local targetH = layoutH
+		if targetH <= 0 then
+			targetH = self._itemsFrame.AbsoluteSize.Y
+		end
+		if targetH <= 0 then
+			targetH = #self._components * 40 + padH
+		end
 		self._bodyClip.AutomaticSize = Enum.AutomaticSize.None
 		self._bodyClip.ClipsDescendants = true
-		self._bodyClip.Size = UDim2.new(1, 0, 0, 0)
+		self._bodyClip.Size = UDim2.new(1, 0, 0, startH)
 
 		if self._chevron then
 			Animator.Tween(self._chevron, smoothInfo, { Rotation = 0 })
@@ -600,7 +635,10 @@ function Section:SetCollapsed(collapsed, instant)
 
 		Animator.Tween(self._bodyClip, smoothInfo, {
 			Size = UDim2.new(1, 0, 0, targetH),
-		}, function()
+		}, function(playbackState)
+			if playbackState == Enum.PlaybackState.Cancelled or self._animToken ~= myToken then
+				return
+			end
 			if not self.Collapsed and not self._destroyed and self._bodyClip then
 				self._bodyClip.ClipsDescendants = false
 				self._bodyClip.AutomaticSize = Enum.AutomaticSize.Y
@@ -657,17 +695,56 @@ function Section:Destroy()
 	end
 	self._destroyed = true
 
+	local deadHandles = {}
 	for _, comp in ipairs(self._components) do
-		if comp and comp.Destroy then
-			Environment.SafeCall(function()
-				comp:Destroy()
-			end)
+		if comp then
+			deadHandles[comp] = true
+			if comp.Flag and self.Window then
+				if self.Window.Flags and self.Window.Flags[comp.Flag] == comp then
+					self.Window.Flags[comp.Flag] = nil
+				end
+				if self.Window.Lib and self.Window.Lib.Flags and self.Window.Lib.Flags[comp.Flag] == comp then
+					self.Window.Lib.Flags[comp.Flag] = nil
+				end
+			end
+			if comp.Destroy then
+				Environment.SafeCall(function()
+					comp:Destroy()
+				end)
+			end
 		end
 	end
 	table.clear(self._components)
 
+	if self.Window and self.Window._searchables then
+		local searchables = self.Window._searchables
+		for i = #searchables, 1, -1 do
+			local entry = searchables[i]
+			if entry and deadHandles[entry.Handle] then
+				table.remove(searchables, i)
+			end
+		end
+	end
+
+	if self.Tab and self.Tab._sections then
+		local list = self.Tab._sections
+		for i = #list, 1, -1 do
+			if list[i] == self then
+				table.remove(list, i)
+				break
+			end
+		end
+		if self.Tab._implicitSection == self then
+			self.Tab._implicitSection = nil
+		end
+	end
+
 	self.Janitor:Destroy()
 	self.Instance = nil
+
+	if self.Window and not self.Window._destroyed and self.Window.UpdateActiveCount then
+		self.Window:UpdateActiveCount()
+	end
 end
 
 return Section

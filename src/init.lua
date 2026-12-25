@@ -151,8 +151,17 @@ function Obsidian:_notifyFlagRegistered(name, handle)
 	end
 	for i = 1, #bucket do
 		local entry = bucket[i]
-		if entry and entry.Active and not entry.Conn then
-			entry.Conn = handle:OnChanged(entry.Fn)
+		if entry and entry.Active then
+			local stale = (not entry.Conn) or (entry.Conn.Connected == false) or (entry._handle ~= handle)
+			if stale then
+				if entry.Conn and entry.Conn.Disconnect then
+					pcall(function()
+						entry.Conn:Disconnect()
+					end)
+				end
+				entry._handle = handle
+				entry.Conn = handle:OnChanged(entry.Fn)
+			end
 		end
 	end
 end
@@ -165,9 +174,11 @@ function Obsidian:WatchFlag(name, fn)
 		Fn = fn,
 		Active = true,
 		Conn = nil,
+		_handle = nil,
 	}
 	local existing = self.Flags[name]
 	if type(existing) == "table" and type(existing.OnChanged) == "function" then
+		entry._handle = existing
 		entry.Conn = existing:OnChanged(fn)
 	end
 	local bucket = self._flagWatchers[name]

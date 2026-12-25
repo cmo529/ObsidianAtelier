@@ -3,10 +3,19 @@
 local Environment = {}
 
 local _serviceCache = {}
+local _globalCache = {}
+local _globalMissing = {}
 local _memFolders = {}
 local _memFiles = {}
 
 local function _getGlobal(name)
+	local cached = _globalCache[name]
+	if cached ~= nil then
+		return cached
+	end
+	if _globalMissing[name] then
+		return nil
+	end
 	local ok, val = pcall(function()
 		if type(getgenv) == "function" then
 			local env = getgenv()
@@ -14,20 +23,22 @@ local function _getGlobal(name)
 				return env[name]
 			end
 		end
+		if type(_G) == "table" and _G[name] ~= nil then
+			return _G[name]
+		end
 		if type(getfenv) == "function" then
 			local fenv = getfenv(0)
 			if type(fenv) == "table" and fenv[name] ~= nil then
 				return fenv[name]
 			end
 		end
-		if type(_G) == "table" and _G[name] ~= nil then
-			return _G[name]
-		end
 		return nil
 	end)
-	if ok then
+	if ok and val ~= nil then
+		_globalCache[name] = val
 		return val
 	end
+	_globalMissing[name] = true
 	return nil
 end
 
@@ -36,6 +47,7 @@ local function _normalizePath(path)
 	p = p:gsub("\\", "/")
 	p = p:gsub("^%./", "")
 	p = p:gsub("/+", "/")
+	p = p:gsub("^/+", "")
 	if #p > 1 then
 		p = p:gsub("/+$", "")
 	end
@@ -181,7 +193,7 @@ function Environment.GetGuiParent()
 		end
 	end
 
-	return coreGui
+	return nil
 end
 
 function Environment.HasFileSystem()

@@ -1,6 +1,8 @@
 -- Obsidian Atelier: Tab.lua
 -- Adaptive scrolling tab page: 2-column balanced desktop / 1-column compact & mobile.
 
+local RunService = game:GetService("RunService")
+
 local Janitor = require("core/Janitor")
 local Theme = require("core/Theme")
 local Animator = require("core/Animator")
@@ -151,15 +153,30 @@ function Tab.new(window, opts)
 	return self
 end
 
+function Tab:_hasOnlyImplicitSection()
+	local count = 0
+	for _, sec in ipairs(self._sections) do
+		if sec and not sec._destroyed then
+			count = count + 1
+			if not sec._chromeless then
+				return false
+			end
+		end
+	end
+	return count == 1
+end
+
 function Tab:_reflowColumns(columns)
 	columns = (columns == 2) and 2 or 1
-	if self._reflowInitialized and self._columns == columns then
+	local useSingle = (columns == 1) or self:_hasOnlyImplicitSection()
+	if self._reflowInitialized and self._columns == columns and self._usingSingle == useSingle then
 		return
 	end
 	self._reflowInitialized = true
 	self._columns = columns
+	self._usingSingle = useSingle
 
-	if columns == 2 then
+	if not useSingle then
 		self._singleCol.Visible = false
 		self._twoCol.Visible = true
 
@@ -170,7 +187,7 @@ function Tab:_reflowColumns(columns)
 			if sec and sec.Instance then
 				local targetCol
 				local weight = sec:GetEstimatedHeight()
-				if weight <= 0 then
+				if sec.Visible and weight <= 0 then
 					weight = 60
 				end
 
@@ -211,8 +228,17 @@ function Tab:_placeSection(sec)
 	end
 	sec.Instance.LayoutOrder = sec._order
 
-	if self._columns == 1 then
+	if self._columns == 1 or self:_hasOnlyImplicitSection() then
+		self._usingSingle = true
+		self._twoCol.Visible = false
+		self._singleCol.Visible = true
 		sec.Instance.Parent = self._singleCol
+		return
+	end
+
+	-- Transition out of single-column implicit mode when an explicit section arrives
+	if self._usingSingle then
+		self:_reflowColumns(self._columns)
 		return
 	end
 
@@ -241,15 +267,17 @@ function Tab:_placeSection(sec)
 end
 
 function Tab:Section(optsOrTitle, icon, column)
-	local opts
+	local opts = {}
 	if type(optsOrTitle) == "string" then
 		opts = {
 			Title = optsOrTitle,
 			Icon = icon,
 			Column = column,
 		}
-	else
-		opts = optsOrTitle or {}
+	elseif type(optsOrTitle) == "table" then
+		for k, v in pairs(optsOrTitle) do
+			opts[k] = v
+		end
 	end
 	self._sectionCounter = self._sectionCounter + 1
 	opts._order = opts._order or self._sectionCounter
@@ -323,8 +351,13 @@ function Tab:SetVisible(visible)
 	if self.Window and self.Window._updateTabVisuals then
 		self.Window:_updateTabVisuals(self)
 	end
+	if self.Window and self.Window._layoutMobileTabWidths then
+		self.Window:_layoutMobileTabWidths()
+	end
 	if not self.Visible and self.Selected and self.Window and self.Window._selectFirstVisibleTab then
 		self.Window:_selectFirstVisibleTab(self)
+	elseif self.Visible and self.Window and self.Window._selectedTab == nil and self.Window.SelectTab then
+		self.Window:SelectTab(self)
 	end
 end
 
@@ -350,28 +383,33 @@ function Tab:ScrollToComponent(handle)
 		return
 	end
 	local inst = handle.Instance
-	-- Wait one frame in case tab was just made visible and layout is recalculating
-	task.defer(function()
+	task.spawn(function()
+		RunService.Heartbeat:Wait()
 		if self._destroyed or not self.Page or not inst or not inst.Parent then
 			return
 		end
 		-- Expand collapsed parent section if needed
+		local expanded = false
 		for _, sec in ipairs(self._sections) do
 			if sec.Collapsed and sec.Instance and inst:IsDescendantOf(sec.Instance) then
 				sec:SetCollapsed(false, true)
+				expanded = true
 			end
 		end
-		task.defer(function()
-			if self._destroyed or not self.Page or not inst or not inst.Parent then
-				return
-			end
-			local pageTop = self.Page.AbsolutePosition.Y
-			local itemTop = inst.AbsolutePosition.Y
-			local targetY = math.max(0, (itemTop - pageTop) + self.Page.CanvasPosition.Y - 24)
-			Animator.Tween(self.Page, Animator.Presets and Animator.Presets.Smooth or TweenInfo.new(0.22), {
-				CanvasPosition = Vector2.new(0, targetY),
-			})
-		end)
+		if expanded then
+			RunService.Heartbeat:Wait()
+		end
+		if self._destroyed or not self.Page or not inst or not inst.Parent then
+			return
+		end
+		local pageTop = self.Page.AbsolutePosition.Y
+		local itemTop = inst.AbsolutePosition.Y
+		local rawY = (itemTop - pageTop) + self.Page.CanvasPosition.Y - 24
+		local maxY = math.max(0, self.Page.AbsoluteCanvasSize.Y - self.Page.AbsoluteWindowSize.Y)
+		local targetY = math.clamp(rawY, 0, maxY)
+		Animator.Tween(self.Page, Animator.Presets and Animator.Presets.Smooth or TweenInfo.new(0.22), {
+			CanvasPosition = Vector2.new(0, targetY),
+		})
 	end)
 end
 
@@ -425,7 +463,12 @@ function Tab:Destroy()
 	end
 	self._destroyed = true
 
-	for _, sec in ipairs(self._sections) do
+	if self.Window and self.Window._removeTab then
+		self.Window:_removeTab(self)
+	end
+
+	for i = #self._sections, 1, -1 do
+		local sec = self._sections[i]
 		if sec and sec.Destroy then
 			Environment.SafeCall(function()
 				sec:Destroy()

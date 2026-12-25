@@ -21,8 +21,8 @@ Animator.Presets = {
 	Spring = _makeInfo(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
 
--- Weak keys prevent memory leaks when instances are destroyed
-local _active = setmetatable({}, { __mode = "k" })
+-- Strong map keyed by instance; entries are deterministically cleared on completion/cancel
+local _active = {}
 local _tweenService = nil
 
 local function _getTweenService()
@@ -38,6 +38,10 @@ end
 
 local function _cancelTween(tween)
 	tween:Cancel()
+end
+
+local function _disconnectConn(conn)
+	conn:Disconnect()
 end
 
 local function _createTween(ts, inst, info, props)
@@ -67,6 +71,32 @@ local function _applyDirect(inst, props)
 	end
 end
 
+local function _cancelEntry(inst, entry)
+	if not entry or entry.cancelled then
+		return
+	end
+	entry.cancelled = true
+	if entry.conn then
+		local c = entry.conn
+		entry.conn = nil
+		pcall(_disconnectConn, c)
+	end
+	local map = _active[inst]
+	if map and entry.props then
+		for prop in pairs(entry.props) do
+			if map[prop] == entry then
+				map[prop] = nil
+			end
+		end
+		if next(map) == nil then
+			_active[inst] = nil
+		end
+	end
+	if entry.tween then
+		pcall(_cancelTween, entry.tween)
+	end
+end
+
 function Animator.Cancel(inst, propName)
 	if inst == nil then
 		return
@@ -76,24 +106,21 @@ function Animator.Cancel(inst, propName)
 		return
 	end
 	if propName ~= nil then
-		local tween = map[propName]
-		if tween then
-			map[propName] = nil
-			pcall(_cancelTween, tween)
-		end
-		if next(map) == nil then
-			_active[inst] = nil
+		local entry = map[propName]
+		if entry then
+			_cancelEntry(inst, entry)
 		end
 		return
 	end
 
-	local seen = {}
-	for prop, tween in pairs(map) do
-		map[prop] = nil
-		if tween and not seen[tween] then
-			seen[tween] = true
-			pcall(_cancelTween, tween)
+	local toCancel = {}
+	for _, entry in pairs(map) do
+		if entry and not toCancel[entry] then
+			toCancel[entry] = true
 		end
+	end
+	for entry in pairs(toCancel) do
+		_cancelEntry(inst, entry)
 	end
 	_active[inst] = nil
 end
@@ -101,25 +128,23 @@ end
 function Animator.Tween(inst, presetOrInfo, props, callback)
 	if inst == nil or type(props) ~= "table" or next(props) == nil then
 		if type(callback) == "function" then
-			pcall(callback)
+			pcall(callback, Enum.PlaybackState.Completed)
 		end
 		return nil
 	end
 
 	local info = _resolveInfo(presetOrInfo)
 	local map = _active[inst]
-	if not map then
-		map = {}
-		_active[inst] = map
-	end
-
-	-- Cancel any existing tweens touching any of the requested properties
-	local toCancel = {}
-	for prop in pairs(props) do
-		local existing = map[prop]
-		if existing and not toCancel[existing] then
-			toCancel[existing] = true
-			pcall(_cancelTween, existing)
+	if map then
+		local toCancel = {}
+		for prop in pairs(props) do
+			local existing = map[prop]
+			if existing and not toCancel[existing] then
+				toCancel[existing] = true
+			end
+		end
+		for existing in pairs(toCancel) do
+			_cancelEntry(inst, existing)
 		end
 	end
 
@@ -127,7 +152,7 @@ function Animator.Tween(inst, presetOrInfo, props, callback)
 	if not tweenService then
 		_applyDirect(inst, props)
 		if type(callback) == "function" then
-			pcall(callback)
+			pcall(callback, Enum.PlaybackState.Completed)
 		end
 		return nil
 	end
@@ -137,25 +162,42 @@ function Animator.Tween(inst, presetOrInfo, props, callback)
 	if not okCreate or tween == nil then
 		_applyDirect(inst, props)
 		if type(callback) == "function" then
-			pcall(callback)
+			pcall(callback, Enum.PlaybackState.Completed)
 		end
 		return nil
 	end
 
+	local propsCopy = {}
 	for prop in pairs(props) do
-		map[prop] = tween
+		propsCopy[prop] = true
+	end
+	local entry = {
+		tween = tween,
+		conn = nil,
+		props = propsCopy,
+		cancelled = false,
+	}
+
+	-- Re-fetch or re-create map after cancellations (safe under Immediate SignalBehavior)
+	map = _active[inst]
+	if not map then
+		map = {}
+		_active[inst] = map
+	end
+	for prop in pairs(propsCopy) do
+		map[prop] = entry
 	end
 
-	local completedConn
-	completedConn = tween.Completed:Connect(function(playbackState)
-		if completedConn then
-			completedConn:Disconnect()
-			completedConn = nil
+	entry.conn = tween.Completed:Connect(function(playbackState)
+		if entry.conn then
+			local c = entry.conn
+			entry.conn = nil
+			pcall(_disconnectConn, c)
 		end
 		local currentMap = _active[inst]
 		if currentMap then
-			for prop in pairs(props) do
-				if currentMap[prop] == tween then
+			for prop in pairs(propsCopy) do
+				if currentMap[prop] == entry then
 					currentMap[prop] = nil
 				end
 			end
@@ -163,19 +205,33 @@ function Animator.Tween(inst, presetOrInfo, props, callback)
 				_active[inst] = nil
 			end
 		end
-		if type(callback) == "function" then
+		if not entry.cancelled and playbackState == Enum.PlaybackState.Completed and type(callback) == "function" then
 			pcall(callback, playbackState)
 		end
 	end)
 
 	local okPlay = pcall(_playTween, tween)
 	if not okPlay then
-		if completedConn then
-			completedConn:Disconnect()
+		entry.cancelled = true
+		if entry.conn then
+			local c = entry.conn
+			entry.conn = nil
+			pcall(_disconnectConn, c)
+		end
+		local currentMap = _active[inst]
+		if currentMap then
+			for prop in pairs(propsCopy) do
+				if currentMap[prop] == entry then
+					currentMap[prop] = nil
+				end
+			end
+			if next(currentMap) == nil then
+				_active[inst] = nil
+			end
 		end
 		_applyDirect(inst, props)
 		if type(callback) == "function" then
-			pcall(callback)
+			pcall(callback, Enum.PlaybackState.Completed)
 		end
 		return nil
 	end

@@ -267,10 +267,11 @@ local function Label_new(ctx, options)
 		Parent = root,
 	})
 
+	local colorBind = nil
 	if customColor == nil then
-		Theme.Bind(label, { TextColor3 = "TextMuted" }, janitor)
+		colorBind = Theme.Bind(label, { TextColor3 = "TextMuted" }, janitor)
 	elseif type(customColor) == "string" then
-		Theme.Bind(label, { TextColor3 = customColor }, janitor)
+		colorBind = Theme.Bind(label, { TextColor3 = customColor }, janitor)
 	end
 
 	local handle = {
@@ -307,10 +308,14 @@ local function Label_new(ctx, options)
 	end
 
 	function handle:SetColor(color3OrToken)
+		if colorBind and colorBind.Disconnect then
+			colorBind:Disconnect()
+			colorBind = nil
+		end
 		if typeof(color3OrToken) == "Color3" then
 			label.TextColor3 = color3OrToken
 		elseif type(color3OrToken) == "string" then
-			label.TextColor3 = Theme.Get(color3OrToken)
+			colorBind = Theme.Bind(label, { TextColor3 = color3OrToken }, janitor)
 		end
 		return handle
 	end
@@ -413,16 +418,28 @@ local function Divider_new(ctx, options)
 	})
 	Theme.Bind(label, { TextColor3 = "TextDim" }, janitor)
 
-	if textStr then
-		Creator.Padding(label, 0, 6, 0, 6)
-		local function syncRuleWidths()
-			local halfW = math.floor(label.TextBounds.X * 0.5) + 12
+	Creator.Padding(label, 0, 6, 0, 6)
+	local function syncRuleWidths()
+		if not textStr then
+			leftLine.Size = UDim2.new(1, 0, 0, 1)
+			rightLine.Visible = false
+			return
+		end
+		rightLine.Visible = true
+		local halfContainer = math.floor(root.AbsoluteSize.X * 0.5)
+		local halfW = math.floor(label.TextBounds.X * 0.5) + 12
+		if halfContainer > 0 then
+			local ruleW = math.max(0, halfContainer - halfW)
+			leftLine.Size = UDim2.fromOffset(ruleW, 1)
+			rightLine.Size = UDim2.fromOffset(ruleW, 1)
+		else
 			leftLine.Size = UDim2.new(0.5, -halfW, 0, 1)
 			rightLine.Size = UDim2.new(0.5, -halfW, 0, 1)
 		end
-		janitor:Add(label:GetPropertyChangedSignal("TextBounds"):Connect(syncRuleWidths))
-		task.defer(syncRuleWidths)
 	end
+	janitor:Add(label:GetPropertyChangedSignal("TextBounds"):Connect(syncRuleWidths))
+	janitor:Add(root:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncRuleWidths))
+	task.defer(syncRuleWidths)
 
 	local handle = {
 		Type = "Divider",
@@ -449,13 +466,8 @@ local function Divider_new(ctx, options)
 		label.Visible = textStr ~= nil
 		rightLine.Visible = textStr ~= nil
 		root.Size = UDim2.new(1, 0, 0, textStr and 18 or 10)
-		if textStr then
-			local halfW = math.floor(label.TextBounds.X * 0.5) + 12
-			leftLine.Size = UDim2.new(0.5, -halfW, 0, 1)
-			rightLine.Size = UDim2.new(0.5, -halfW, 0, 1)
-		else
-			leftLine.Size = UDim2.new(1, 0, 0, 1)
-		end
+		syncRuleWidths()
+		task.defer(syncRuleWidths)
 		return handle
 	end
 

@@ -1,6 +1,8 @@
 -- Obsidian Atelier :: Dropdown Component
 -- Single & Multi select dropdown with inline search, checkmarks, and smooth expandable tray.
 
+local UserInputService = game:GetService("UserInputService")
+
 local Signal = require("core/Signal")
 local Janitor = require("core/Janitor")
 local Environment = require("core/Environment")
@@ -61,11 +63,19 @@ local function createLockOverlay(parent, janitor)
 		Font = Enum.Font.GothamMedium,
 		Text = "Locked",
 		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Get("Warning"),
 		ZIndex = 22,
 		Parent = badge,
 	})
 	Theme.Bind(lockLabel, { TextColor3 = "Warning" }, janitor)
+	local sizeCap = Creator.New("UISizeConstraint", {
+		MaxSize = Vector2.new(220, 20),
+		Parent = badge,
+	})
+	janitor:Add(overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		sizeCap.MaxSize = Vector2.new(math.max(80, overlay.AbsoluteSize.X - 20), 20)
+	end))
 
 	return overlay, lockLabel
 end
@@ -343,6 +353,7 @@ function Dropdown.new(ctx, options)
 		PlaceholderColor3 = Theme.Get("TextDim"),
 		Text = "",
 		TextSize = 12,
+		ClipsDescendants = true,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = Theme.Get("TextPrimary"),
 		ClearTextOnFocus = false,
@@ -455,7 +466,7 @@ function Dropdown.new(ctx, options)
 		local maxScrollH = currentBp == "mobile" and 200 or 160
 		local scrollH = math.min(listH, maxScrollH)
 		optionsScroll.Size = UDim2.new(1, 0, 0, scrollH)
-		local searchH = searchWell.Visible and 33 or 0
+		local searchH = searchWell.Visible and (searchWell.Size.Y.Offset + 5) or 0
 		return 12 + searchH + scrollH
 	end
 
@@ -474,6 +485,7 @@ function Dropdown.new(ctx, options)
 			end
 
 			local sel = isOptionSelected(entry.Index)
+			Animator.Cancel(entry.Row)
 			entry.Check.Visible = sel
 			entry.Row.BackgroundColor3 = sel and Theme.Get("KeycapActive") or Color3.fromRGB(0, 0, 0)
 			entry.Row.BackgroundTransparency = sel and 0 or 1
@@ -522,7 +534,12 @@ function Dropdown.new(ctx, options)
 		local rowH = getRowHeight()
 		lastBuiltRowHeight = rowH
 		rowsDirty = false
-		searchWell.Visible = showSearchBar()
+		local showSearch = showSearchBar()
+		searchWell.Visible = showSearch
+		if not showSearch and searchQuery ~= "" then
+			searchQuery = ""
+			searchBox.Text = ""
+		end
 
 		for i = 1, #valuesList do
 			local rowIndex = i
@@ -565,6 +582,9 @@ function Dropdown.new(ctx, options)
 			})
 
 			row.MouseEnter:Connect(function()
+				if UserInputService.TouchEnabled and not UserInputService.MouseEnabled then
+					return
+				end
 				if not isOptionSelected(rowIndex) then
 					Animator.Tween(row, Animator.Presets.Fast, {
 						BackgroundColor3 = Theme.Get("KeycapHover"),
@@ -599,10 +619,13 @@ function Dropdown.new(ctx, options)
 					refreshTrayVisuals()
 					emitChange()
 				else
+					local changed = true
 					if selectedIndex == rowIndex then
 						if allowNone then
 							selectedIndex = nil
 							selectedSingle = nil
+						else
+							changed = false
 						end
 					else
 						selectedIndex = rowIndex
@@ -610,7 +633,9 @@ function Dropdown.new(ctx, options)
 					end
 					updateTriggerText()
 					refreshTrayVisuals()
-					emitChange()
+					if changed then
+						emitChange()
+					end
 					handle:Close()
 				end
 			end)
@@ -658,6 +683,9 @@ function Dropdown.new(ctx, options)
 			return handle
 		end
 		isOpen = false
+		if searchBox:IsFocused() then
+			searchBox:ReleaseFocus()
+		end
 		if triggerStroke then
 			Animator.Tween(triggerStroke, Animator.Presets.Fast, { Color = Theme.Get("Rim") })
 		end
@@ -825,9 +853,17 @@ function Dropdown.new(ctx, options)
 				selectedIndex = prevSingleIdx
 			else
 				selectedIndex = findFirstIndex(prevSingleVal)
+				if selectedIndex == nil then
+					selectedSingle = nil
+				end
 			end
 		else
 			selectedIndex = nil
+		end
+
+		if not showSearchBar() and searchQuery ~= "" then
+			searchQuery = ""
+			searchBox.Text = ""
 		end
 
 		syncValueField()
@@ -921,11 +957,13 @@ function Dropdown.new(ctx, options)
 					for i = 1, #optionRows do
 						optionRows[i].Row.Size = UDim2.new(1, 0, 0, nextRowH)
 					end
-					refreshTrayVisuals()
 				else
 					rowsDirty = true
 				end
 			end
+		end
+		if isOpen then
+			refreshTrayVisuals()
 		end
 		return handle
 	end

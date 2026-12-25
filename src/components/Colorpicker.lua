@@ -84,11 +84,19 @@ local function createLockOverlay(parent, janitor)
 		Font = Enum.Font.GothamMedium,
 		Text = "Locked",
 		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Get("Warning"),
 		ZIndex = 22,
 		Parent = badge,
 	})
 	Theme.Bind(lockLabel, { TextColor3 = "Warning" }, janitor)
+	local sizeCap = Creator.New("UISizeConstraint", {
+		MaxSize = Vector2.new(220, 20),
+		Parent = badge,
+	})
+	janitor:Add(overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		sizeCap.MaxSize = Vector2.new(math.max(80, overlay.AbsoluteSize.X - 20), 20)
+	end))
 
 	return overlay, lockLabel
 end
@@ -147,11 +155,12 @@ function Colorpicker.new(ctx, options)
 	local padding = Creator.Padding(content, 8, 12, 8, 12)
 	Creator.List(content, Enum.FillDirection.Vertical, 6, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Top)
 
-	-- Compact header row
+	-- Compact header row (auto-sizes vertically so multi-line Desc never clips)
 	local header = Creator.New("Frame", {
 		Name = "Header",
 		BackgroundTransparency = 1,
 		Size = UDim2.new(1, 0, 0, 28),
+		AutomaticSize = Enum.AutomaticSize.Y,
 		LayoutOrder = 1,
 		Parent = content,
 	})
@@ -159,6 +168,8 @@ function Colorpicker.new(ctx, options)
 	local textCol = Creator.New("Frame", {
 		Name = "TextColumn",
 		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 0, 0.5, 0),
 		Size = UDim2.new(1, -112, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		Parent = header,
@@ -276,7 +287,7 @@ function Colorpicker.new(ctx, options)
 		BackgroundColor3 = Color3.fromHSV(hue, 1, 1),
 		BorderSizePixel = 0,
 		Size = UDim2.new(1, 0, 0, 120),
-		ClipsDescendants = true,
+		ClipsDescendants = false,
 		LayoutOrder = 1,
 		Parent = panel,
 	})
@@ -290,6 +301,7 @@ function Colorpicker.new(ctx, options)
 		Size = UDim2.fromScale(1, 1),
 		Parent = svPad,
 	})
+	Creator.Corner(whiteLayer, 4)
 	Creator.New("UIGradient", {
 		Transparency = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 0),
@@ -307,6 +319,7 @@ function Colorpicker.new(ctx, options)
 		ZIndex = 2,
 		Parent = svPad,
 	})
+	Creator.Corner(blackLayer, 4)
 	Creator.New("UIGradient", {
 		Transparency = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 1),
@@ -381,9 +394,10 @@ function Colorpicker.new(ctx, options)
 		BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(0, 0),
 		Size = UDim2.new(1, -92, 1, 0),
+		ClipsDescendants = true,
 		Parent = bottomRow,
 	})
-	Creator.List(presetsRow, Enum.FillDirection.Horizontal, 6, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center)
+	Creator.List(presetsRow, Enum.FillDirection.Horizontal, 4, Enum.HorizontalAlignment.Left, Enum.VerticalAlignment.Center)
 
 	local hexWell = Creator.New("Frame", {
 		Name = "HexInputWell",
@@ -410,6 +424,7 @@ function Colorpicker.new(ctx, options)
 		TextSize = 11,
 		TextColor3 = Theme.Get("TextPrimary"),
 		ClearTextOnFocus = false,
+		ClipsDescendants = true,
 		Parent = hexWell,
 	})
 	Theme.Bind(hexInput, {
@@ -484,7 +499,7 @@ function Colorpicker.new(ctx, options)
 		local pColor = toColor3(presets[i])
 		local chip = Creator.New("TextButton", {
 			Name = "Preset_" .. tostring(i),
-			Size = UDim2.fromOffset(20, 20),
+			Size = UDim2.fromOffset(16, 16),
 			BackgroundColor3 = pColor,
 			BorderSizePixel = 0,
 			Text = "",
@@ -533,6 +548,7 @@ function Colorpicker.new(ctx, options)
 	end
 
 	janitor:Add(stopDrag)
+	janitor:Add(UserInputService.WindowFocusReleased:Connect(stopDrag))
 
 	function handle:Close()
 		if not isOpen then
@@ -540,6 +556,9 @@ function Colorpicker.new(ctx, options)
 		end
 		isOpen = false
 		stopDrag()
+		if hexInput:IsFocused() then
+			hexInput:ReleaseFocus()
+		end
 		if swatchStroke then
 			Animator.Tween(swatchStroke, Animator.Presets.Fast, { Color = Theme.Get("Rim") })
 		end
@@ -608,6 +627,8 @@ function Colorpicker.new(ctx, options)
 		if currentBp == "mobile" then
 			padding.PaddingTop = UDim.new(0, 10)
 			padding.PaddingBottom = UDim.new(0, 10)
+			padding.PaddingLeft = UDim.new(0, 12)
+			padding.PaddingRight = UDim.new(0, 12)
 			header.Size = UDim2.new(1, 0, 0, 32)
 			svPad.Size = UDim2.new(1, 0, 0, 136)
 			hueBar.Size = UDim2.new(1, 0, 0, 20)
@@ -655,14 +676,15 @@ function Colorpicker.new(ctx, options)
 		end
 	end))
 
-	-- Hex box commit
+	-- Hex box commit (strictly validate hex so invalid input reverts instead of turning white)
 	janitor:Add(hexInput.FocusLost:Connect(function()
 		if locked or suppressingHex then
 			return
 		end
-		local ok, parsed = pcall(Theme.Hex, hexInput.Text)
-		if ok and typeof(parsed) == "Color3" then
-			handle:Set(parsed, false)
+		local clean = tostring(hexInput.Text or ""):gsub("#", ""):gsub("%s+", "")
+		local valid = (#clean == 3 or #clean == 6) and clean:match("^[0-9a-fA-F]+$") ~= nil
+		if valid then
+			handle:Set(Theme.Hex(clean), false)
 		else
 			applyVisuals()
 		end

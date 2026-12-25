@@ -214,11 +214,16 @@ function Responsive:ComputeWindowSize(desiredSize, minSize, maxSize)
 	return UDim2.fromOffset(math.round(w), math.round(h))
 end
 
-function Responsive:ClampPosition(posUDim2, absSize, anchorPoint)
+function Responsive:ClampPosition(posUDim2, absSize, anchorPoint, ignoreGuiInset)
 	local vp = _getViewportSize()
 	local inset = _getGuiInset()
 	local size = _toVector2Size(absSize, Vector2.new(0, 0))
 	local anchor = (typeof(anchorPoint) == "Vector2") and anchorPoint or Vector2.new(0, 0)
+
+	local useInset = ignoreGuiInset
+	if useInset == nil then
+		useInset = true
+	end
 
 	local rawX = posUDim2.X.Scale * vp.X + posUDim2.X.Offset
 	local rawY = posUDim2.Y.Scale * vp.Y + posUDim2.Y.Offset
@@ -228,8 +233,9 @@ function Responsive:ClampPosition(posUDim2, absSize, anchorPoint)
 
 	local minX = 0
 	local maxX = math.max(0, vp.X - size.X)
-	local minY = math.min(inset.Y, math.max(0, vp.Y - size.Y))
-	local maxY = math.max(minY, vp.Y - size.Y)
+	local minY = useInset and math.min(inset.Y, math.max(0, vp.Y - size.Y)) or 0
+	local maxH = useInset and vp.Y or math.max(0, vp.Y - inset.Y)
+	local maxY = math.max(minY, maxH - size.Y)
 
 	local clampedTopLeftX = math.clamp(topLeftX, minX, maxX)
 	local clampedTopLeftY = math.clamp(topLeftY, minY, maxY)
@@ -238,6 +244,24 @@ function Responsive:ClampPosition(posUDim2, absSize, anchorPoint)
 		math.round(clampedTopLeftX + size.X * anchor.X),
 		math.round(clampedTopLeftY + size.Y * anchor.Y)
 	)
+end
+
+local function _usesIgnoreGuiInset(inst)
+	if not inst then
+		return true
+	end
+	local ok, sg = pcall(function()
+		return inst:FindFirstAncestorOfClass("ScreenGui")
+	end)
+	if ok and sg then
+		local okProp, val = pcall(function()
+			return sg.IgnoreGuiInset
+		end)
+		if okProp then
+			return val == true
+		end
+	end
+	return true
 end
 
 function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
@@ -253,6 +277,8 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 	local startPos = nil
 	local activeChangedConn = nil
 	local activeEndedConn = nil
+	local activeFocusConn = nil
+	local activeStateConn = nil
 
 	local function disconnectActive()
 		if activeChangedConn then
@@ -262,6 +288,14 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 		if activeEndedConn then
 			activeEndedConn:Disconnect()
 			activeEndedConn = nil
+		end
+		if activeFocusConn then
+			activeFocusConn:Disconnect()
+			activeFocusConn = nil
+		end
+		if activeStateConn then
+			activeStateConn:Disconnect()
+			activeStateConn = nil
 		end
 	end
 
@@ -278,7 +312,7 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 	end
 
 	local beganConn = handle.InputBegan:Connect(function(input)
-		if not _isPointerInput(input) then
+		if dragging or not _isPointerInput(input) then
 			return
 		end
 		dragging = true
@@ -294,10 +328,11 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 				return
 			end
 			local delta = moveInput.Position - dragStart
-			local vp = _getViewportSize()
-			local baseX = startPos.X.Scale * vp.X + startPos.X.Offset + delta.X
-			local baseY = startPos.Y.Scale * vp.Y + startPos.Y.Offset + delta.Y
-			target.Position = self:ClampPosition(UDim2.fromOffset(baseX, baseY), target.AbsoluteSize, target.AnchorPoint)
+			local parent = target.Parent
+			local refSize = (parent and parent:IsA("GuiBase2d")) and parent.AbsoluteSize or _getViewportSize()
+			local baseX = startPos.X.Scale * refSize.X + startPos.X.Offset + delta.X
+			local baseY = startPos.Y.Scale * refSize.Y + startPos.Y.Offset + delta.Y
+			target.Position = self:ClampPosition(UDim2.fromOffset(baseX, baseY), target.AbsoluteSize, target.AnchorPoint, _usesIgnoreGuiInset(target))
 		end)
 		activeEndedConn = uis.InputEnded:Connect(function(endInput)
 			if not dragging then
@@ -307,14 +342,26 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 				finishDrag()
 			end
 		end)
+		pcall(function()
+			activeFocusConn = uis.WindowFocusReleased:Connect(finishDrag)
+		end)
+		pcall(function()
+			activeStateConn = input:GetPropertyChangedSignal("UserInputState"):Connect(function()
+				local s = input.UserInputState
+				if s == Enum.UserInputState.End or s == Enum.UserInputState.Cancel then
+					finishDrag()
+				end
+			end)
+		end)
 	end)
 
 	localJanitor:Add(beganConn, "Disconnect")
 	localJanitor:Add(disconnectActive)
-	self._janitor:Add(localJanitor, "Destroy")
 
 	if externalJanitor and type(externalJanitor.Add) == "function" then
 		externalJanitor:Add(localJanitor, "Destroy")
+	else
+		self._janitor:Add(localJanitor, "Destroy")
 	end
 
 	return localJanitor
@@ -331,9 +378,11 @@ function Responsive:MakeResizable(grip, target, minSize, maxSize, onResize, exte
 	local activeInput = nil
 	local startPointer = nil
 	local startAbsSize = nil
-	local startTopLeft = nil
+	local startRelTopLeft = nil
 	local activeChangedConn = nil
 	local activeEndedConn = nil
+	local activeFocusConn = nil
+	local activeStateConn = nil
 
 	local function disconnectActive()
 		if activeChangedConn then
@@ -344,20 +393,39 @@ function Responsive:MakeResizable(grip, target, minSize, maxSize, onResize, exte
 			activeEndedConn:Disconnect()
 			activeEndedConn = nil
 		end
+		if activeFocusConn then
+			activeFocusConn:Disconnect()
+			activeFocusConn = nil
+		end
+		if activeStateConn then
+			activeStateConn:Disconnect()
+			activeStateConn = nil
+		end
+	end
+
+	local function finishResize()
+		if not resizing then
+			return
+		end
+		resizing = false
+		activeInput = nil
+		disconnectActive()
 	end
 
 	local minV = _toVector2Size(minSize, Vector2.new(280, 220))
 	local maxV = _toVector2Size(maxSize, Vector2.new(1200, 900))
 
 	local beganConn = grip.InputBegan:Connect(function(input)
-		if not _isPointerInput(input) then
+		if resizing or not _isPointerInput(input) then
 			return
 		end
 		resizing = true
 		activeInput = input
 		startPointer = input.Position
 		startAbsSize = target.AbsoluteSize
-		startTopLeft = target.AbsolutePosition
+		local parent = target.Parent
+		local parentPos = (parent and parent:IsA("GuiBase2d")) and parent.AbsolutePosition or Vector2.new(0, 0)
+		startRelTopLeft = target.AbsolutePosition - parentPos
 		disconnectActive()
 		activeChangedConn = uis.InputChanged:Connect(function(moveInput)
 			if not resizing or not _isMoveInput(moveInput) then
@@ -366,13 +434,14 @@ function Responsive:MakeResizable(grip, target, minSize, maxSize, onResize, exte
 			if activeInput and activeInput.UserInputType == Enum.UserInputType.Touch and moveInput ~= activeInput then
 				return
 			end
-			local vp = _getViewportSize()
+			local curParent = target.Parent
+			local parentSize = (curParent and curParent:IsA("GuiBase2d")) and curParent.AbsoluteSize or _getViewportSize()
 			local delta = moveInput.Position - startPointer
 
-			local maxAvailW = math.max(minV.X, vp.X - math.max(0, startTopLeft.X))
-			local maxAvailH = math.max(minV.Y, vp.Y - math.max(0, startTopLeft.Y))
-			local effMaxW = math.min(maxV.X, maxAvailW, vp.X)
-			local effMaxH = math.min(maxV.Y, maxAvailH, vp.Y)
+			local maxAvailW = math.max(minV.X, parentSize.X - math.max(0, startRelTopLeft.X))
+			local maxAvailH = math.max(minV.Y, parentSize.Y - math.max(0, startRelTopLeft.Y))
+			local effMaxW = math.min(maxV.X, maxAvailW, parentSize.X)
+			local effMaxH = math.min(maxV.Y, maxAvailH, parentSize.Y)
 			local effMinW = math.min(minV.X, effMaxW)
 			local effMinH = math.min(minV.Y, effMaxH)
 
@@ -389,19 +458,29 @@ function Responsive:MakeResizable(grip, target, minSize, maxSize, onResize, exte
 				return
 			end
 			if endInput == activeInput or (endInput.UserInputType == Enum.UserInputType.MouseButton1 and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1) then
-				resizing = false
-				activeInput = nil
-				disconnectActive()
+				finishResize()
 			end
+		end)
+		pcall(function()
+			activeFocusConn = uis.WindowFocusReleased:Connect(finishResize)
+		end)
+		pcall(function()
+			activeStateConn = input:GetPropertyChangedSignal("UserInputState"):Connect(function()
+				local s = input.UserInputState
+				if s == Enum.UserInputState.End or s == Enum.UserInputState.Cancel then
+					finishResize()
+				end
+			end)
 		end)
 	end)
 
 	localJanitor:Add(beganConn, "Disconnect")
 	localJanitor:Add(disconnectActive)
-	self._janitor:Add(localJanitor, "Destroy")
 
 	if externalJanitor and type(externalJanitor.Add) == "function" then
 		externalJanitor:Add(localJanitor, "Destroy")
+	else
+		self._janitor:Add(localJanitor, "Destroy")
 	end
 
 	return localJanitor

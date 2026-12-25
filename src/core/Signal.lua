@@ -9,6 +9,9 @@ local function _warnError(err)
 end
 
 local function _resumeThread(thread, args, count)
+	if coroutine.status(thread) ~= "suspended" then
+		return
+	end
 	if type(task) == "table" and type(task.spawn) == "function" then
 		task.spawn(thread, _unpack(args, 1, count))
 	else
@@ -71,7 +74,9 @@ end
 
 function Signal:Connect(callback)
 	if self._destroyed then
-		return Connection.new(nil, nil, false)
+		local dummy = Connection.new(nil, nil, false)
+		dummy.Connected = false
+		return dummy
 	end
 	assert(type(callback) == "function", "Signal:Connect expects a function")
 	local conn = Connection.new(self, callback, false)
@@ -81,7 +86,9 @@ end
 
 function Signal:Once(callback)
 	if self._destroyed then
-		return Connection.new(nil, nil, true)
+		local dummy = Connection.new(nil, nil, true)
+		dummy.Connected = false
+		return dummy
 	end
 	assert(type(callback) == "function", "Signal:Once expects a function")
 	local conn = Connection.new(self, callback, true)
@@ -100,6 +107,11 @@ function Signal:Fire(...)
 	local waiterCount = #waiters
 	if connCount == 0 and waiterCount == 0 then
 		return
+	end
+
+	-- Clear waiters before invoking listeners to stay safe under re-entrant Fire/Wait/Destroy
+	if waiterCount > 0 then
+		self._waiters = {}
 	end
 
 	-- Allocation-free fast path for the common single-listener case
@@ -145,9 +157,8 @@ function Signal:Fire(...)
 		end
 	end
 
-	-- Resume waiting coroutines
-	if waiterCount > 0 then
-		self._waiters = {}
+	-- Resume captured waiting coroutines unless signal was destroyed during dispatch
+	if waiterCount > 0 and not self._destroyed then
 		for i = 1, waiterCount do
 			_resumeThread(waiters[i], args, argCount)
 		end
@@ -175,7 +186,11 @@ function Signal:DisconnectAll()
 		conn._signal = nil
 		conn._callback = nil
 	end
+	local waiters = self._waiters
 	self._waiters = {}
+	for i = 1, #waiters do
+		_resumeThread(waiters[i], {}, 0)
+	end
 end
 
 function Signal:Destroy()

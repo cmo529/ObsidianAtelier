@@ -30,11 +30,22 @@ local MOBILE_NAV_HEIGHT = 48
 local TELEMETRY_INTERVAL = 0.5
 
 local function resolveKeyCode(raw)
+	if raw == false or raw == "" then
+		return Enum.KeyCode.None
+	end
 	if typeof(raw) == "EnumItem" and raw.EnumType == Enum.KeyCode then
 		return raw
 	end
-	if type(raw) == "string" and Enum.KeyCode[raw] then
-		return Enum.KeyCode[raw]
+	if type(raw) == "string" then
+		if string.lower(raw) == "none" then
+			return Enum.KeyCode.None
+		end
+		local ok, val = pcall(function()
+			return Enum.KeyCode[raw]
+		end)
+		if ok and typeof(val) == "EnumItem" then
+			return val
+		end
 	end
 	return Enum.KeyCode.RightShift
 end
@@ -152,6 +163,9 @@ function Window.new(lib, opts)
 				handle:Set(val)
 			else
 				self.Flags[key] = val
+				if self.Lib and self.Lib.Flags then
+					self.Lib.Flags[key] = val
+				end
 			end
 		end,
 	})
@@ -159,6 +173,8 @@ function Window.new(lib, opts)
 	self._tabNavEntries = {}
 	self._searchables = {}
 	self._unloadCallbacks = {}
+	self._keybindCapturing = 0
+	self._suppressToggleUntil = 0
 	self._searchOpen = false
 	self._navOrderCounter = 0
 	self._activeCount = 0
@@ -281,16 +297,26 @@ function Window.new(lib, opts)
 
 	-- ToggleKey global listener
 	self.Janitor:Add(UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if self._destroyed or gameProcessed then
+		if self._destroyed then
 			return
 		end
-		if UserInputService:GetFocusedTextBox() ~= nil then
+		local focused = UserInputService:GetFocusedTextBox()
+		-- Allow Escape to close search even while searchBox is focused
+		if self._searchOpen and input.KeyCode == Enum.KeyCode.Escape and (focused == nil or focused == self._searchBox) then
+			self:_setSearchOpen(false)
+			return
+		end
+		if gameProcessed or focused ~= nil then
+			return
+		end
+		if input.UserInputType ~= Enum.UserInputType.Keyboard then
+			return
+		end
+		if (self._keybindCapturing or 0) > 0 or os.clock() < (self._suppressToggleUntil or 0) then
 			return
 		end
 		if self._toggleKey ~= Enum.KeyCode.None and input.KeyCode == self._toggleKey then
 			self:Toggle()
-		elseif self._searchOpen and input.KeyCode == Enum.KeyCode.Escape then
-			self:_setSearchOpen(false)
 		end
 	end), "Disconnect")
 
@@ -422,6 +448,7 @@ function Window:_buildHeader()
 	titleLabel.Parent = titleGroup
 	Theme.Bind(titleLabel, { TextColor3 = "TextPrimary" }, self.Janitor)
 	self._titleLabel = titleLabel
+	self._titleGroup = titleGroup
 
 	if self.Subtitle and tostring(self.Subtitle) ~= "" then
 		local subLabel = Creator.New("TextLabel", {
@@ -464,6 +491,16 @@ function Window:_buildHeader()
 		Enum.SortOrder.LayoutOrder
 	)
 	self._headerRight = right
+	-- Dynamically size headerLeft from headerRight width so title never overlaps controls
+	local function syncHeaderLeftWidth()
+		if self._destroyed or not self._headerLeft or not self._headerRight then
+			return
+		end
+		local reserve = math.max(110, self._headerRight.AbsoluteSize.X + 20)
+		self._headerLeft.Size = UDim2.new(1, -reserve, 1, 0)
+	end
+	self._syncHeaderLeftWidth = syncHeaderLeftWidth
+	self.Janitor:Add(right:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncHeaderLeftWidth), "Disconnect")
 
 	-- Live telemetry pill
 	local telemetryPill = Creator.New("Frame", {
@@ -595,6 +632,26 @@ function Window:_buildHeader()
 	self._closeBtn = makeHeaderButton("CloseBtn", "close", "×", "Danger", 4, function()
 		self:SetVisible(false)
 	end)
+
+	self._resetHeaderBtnVisuals = function()
+		for _, b in ipairs({ self._minBtn, self._closeBtn }) do
+			if b and b.Parent then
+				Animator.Cancel(b)
+				b.BackgroundColor3 = Theme.Get("Keycap")
+				b.BackgroundTransparency = 0.2
+				local st = b:FindFirstChildOfClass("UIStroke")
+				if st then
+					st.Transparency = 0.35
+				end
+				local ic = b:FindFirstChildWhichIsA("GuiObject")
+				if ic and ic.Name:sub(1, 5) == "Icon_" then
+					Environment.SafeCall(function()
+						Icons.SetColor(ic, Theme.Get("TextMuted"))
+					end)
+				end
+			end
+		end
+	end
 end
 
 function Window:_buildNavContainers()
@@ -696,16 +753,25 @@ function Window:_buildNavContainers()
 		ZIndex = 6,
 	})
 	railScroll.Parent = rail
-	Creator.Padding(railScroll, 6, 4, 6, 4)
+	local railInner = Creator.New("Frame", {
+		Name = "RailInner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 6,
+	})
+	railInner.Parent = railScroll
+	Creator.Padding(railInner, 6, 4, 6, 4)
 	Creator.List(
-		railScroll,
+		railInner,
 		Enum.FillDirection.Vertical,
 		4,
 		Enum.HorizontalAlignment.Center,
 		Enum.VerticalAlignment.Top,
 		Enum.SortOrder.LayoutOrder
 	)
-	self._railScroll = railScroll
+	self._railScroll = railInner
 
 	-- 3. Mobile 48px bottom thumb-zone tab bar
 	local bottomBar = Creator.New("Frame", {
@@ -746,16 +812,25 @@ function Window:_buildNavContainers()
 		ZIndex = 9,
 	})
 	bottomScroll.Parent = bottomBar
-	Creator.Padding(bottomScroll, 2, 4, 2, 4)
+	local bottomInner = Creator.New("Frame", {
+		Name = "BottomInner",
+		Size = UDim2.new(0, 0, 1, 0),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 9,
+	})
+	bottomInner.Parent = bottomScroll
+	Creator.Padding(bottomInner, 2, 4, 2, 4)
 	Creator.List(
-		bottomScroll,
+		bottomInner,
 		Enum.FillDirection.Horizontal,
 		4,
 		Enum.HorizontalAlignment.Left,
 		Enum.VerticalAlignment.Center,
 		Enum.SortOrder.LayoutOrder
 	)
-	self._bottomScroll = bottomScroll
+	self._bottomScroll = bottomInner
 end
 
 function Window:_buildContentArea()
@@ -836,6 +911,11 @@ function Window:_buildSearchPanel()
 		Environment.SafeCall(function()
 			Icons.SetColor(sIcon, Theme.Get("TextDim"))
 		end)
+		self.Janitor:Add(Theme.Changed:Connect(function()
+			Environment.SafeCall(function()
+				Icons.SetColor(sIcon, Theme.Get("TextDim"))
+			end)
+		end), "Disconnect")
 	end
 
 	local searchBox = Creator.New("TextBox", {
@@ -909,8 +989,18 @@ function Window:_buildSearchPanel()
 		ZIndex = 42,
 	})
 	resultsFrame.Parent = inner
+	local resultsInner = Creator.New("Frame", {
+		Name = "ResultsInner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 42,
+	})
+	resultsInner.Parent = resultsFrame
+	Creator.Padding(resultsInner, 2, 2, 2, 2)
 	Creator.List(
-		resultsFrame,
+		resultsInner,
 		Enum.FillDirection.Vertical,
 		6,
 		Enum.HorizontalAlignment.Left,
@@ -918,7 +1008,7 @@ function Window:_buildSearchPanel()
 		Enum.SortOrder.LayoutOrder
 	)
 	Theme.Bind(resultsFrame, { ScrollBarImageColor3 = "Rim" }, self.Janitor)
-	self._searchResults = resultsFrame
+	self._searchResults = resultsInner
 
 	self.Janitor:Add(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		if self._searchOpen then
@@ -928,7 +1018,7 @@ function Window:_buildSearchPanel()
 end
 
 function Window:_setSearchOpen(open)
-	if not self._searchEnabled then
+	if self._destroyed or not self._searchEnabled then
 		return
 	end
 	self._searchOpen = open == true
@@ -936,11 +1026,11 @@ function Window:_setSearchOpen(open)
 	if self._searchOpen then
 		self:_refreshSearchResults(self._searchBox.Text)
 		task.defer(function()
-			if self._searchOpen and self._searchBox and self._searchBox.Parent then
+			if not self._destroyed and self._searchOpen and self._searchBox and self._searchBox.Parent then
 				self._searchBox:CaptureFocus()
 			end
 		end)
-	else
+	elseif self._searchBox and self._searchBox:IsFocused() then
 		self._searchBox:ReleaseFocus()
 	end
 end
@@ -960,16 +1050,30 @@ function Window:_refreshSearchResults(query)
 	local matches = {}
 
 	for _, entry in ipairs(self._searchables) do
-		if entry and (not entry.Tab or entry.Tab.Visible) then
+		local tabAlive = (not entry or not entry.Tab) or (not entry.Tab._destroyed and entry.Tab.Visible)
+		local handleInst = entry and entry.Handle and entry.Handle.Instance
+		local instLive = (not entry or not entry.Handle) or (handleInst ~= nil and handleInst.Parent ~= nil and handleInst.Visible)
+		if entry and tabAlive and instLive then
 			local title = tostring(entry.Title or "")
 			local desc = tostring(entry.Desc or "")
+			-- Read live title/desc labels when available (reflects SetTitle / SetDesc)
+			if handleInst then
+				local liveTitle = handleInst:FindFirstChild("Title", true)
+				if liveTitle and liveTitle:IsA("TextLabel") and liveTitle.Text ~= "" then
+					title = liveTitle.Text
+				end
+				local liveDesc = handleInst:FindFirstChild("Desc", true)
+				if liveDesc and liveDesc:IsA("TextLabel") then
+					desc = liveDesc.Visible and liveDesc.Text or ""
+				end
+			end
 			local tabTitle = (entry.Tab and entry.Tab.Title) and tostring(entry.Tab.Title) or ""
 			if trimmed == "" then
-				table.insert(matches, entry)
+				table.insert(matches, { Entry = entry, Title = title, Desc = desc })
 			else
 				local hay = string.lower(title .. " " .. desc .. " " .. tabTitle)
 				if string.find(hay, trimmed, 1, true) then
-					table.insert(matches, entry)
+					table.insert(matches, { Entry = entry, Title = title, Desc = desc })
 				end
 			end
 		end
@@ -994,7 +1098,8 @@ function Window:_refreshSearchResults(query)
 		return
 	end
 
-	for idx, entry in ipairs(matches) do
+	for idx, match in ipairs(matches) do
+		local entry = match.Entry
 		local row = Creator.New("TextButton", {
 			Name = "Result_" .. tostring(idx),
 			AutoButtonColor = false,
@@ -1029,7 +1134,7 @@ function Window:_refreshSearchResults(query)
 			Size = UDim2.new(1, 0, 0, 16),
 			BackgroundTransparency = 1,
 			Font = Enum.Font.GothamSemibold,
-			Text = tostring(entry.Title or "Control"),
+			Text = tostring(match.Title or "Control"),
 			TextSize = 12,
 			TextColor3 = Theme.Get("TextPrimary"),
 			TextXAlignment = Enum.TextXAlignment.Left,
@@ -1039,12 +1144,12 @@ function Window:_refreshSearchResults(query)
 		})
 		titleLbl.Parent = textCol
 
-		if entry.Desc and tostring(entry.Desc) ~= "" then
+		if match.Desc and tostring(match.Desc) ~= "" then
 			local descLbl = Creator.New("TextLabel", {
 				Size = UDim2.new(1, 0, 0, 14),
 				BackgroundTransparency = 1,
 				Font = Enum.Font.Gotham,
-				Text = tostring(entry.Desc),
+				Text = tostring(match.Desc),
 				TextSize = 11,
 				TextColor3 = Theme.Get("TextMuted"),
 				TextXAlignment = Enum.TextXAlignment.Left,
@@ -1099,23 +1204,27 @@ function Window:_refreshSearchResults(query)
 		end)
 		row.Activated:Connect(function()
 			self:_setSearchOpen(false)
+			if entry.Tab and (entry.Tab._destroyed or not entry.Tab.Visible) then
+				return
+			end
 			if entry.Tab then
 				self:SelectTab(entry.Tab)
 				if entry.Handle and entry.Tab.ScrollToComponent then
 					entry.Tab:ScrollToComponent(entry.Handle)
 				end
 			end
-			-- Brief cyan highlight pulse on the target control card
+			-- Brief cyan highlight pulse inset so ClipsDescendants never clips the stroke
 			if entry.Handle and entry.Handle.Instance and entry.Handle.Instance:IsA("GuiObject") then
 				local targetInst = entry.Handle.Instance
 				local pulse = Creator.New("Frame", {
 					Name = "SearchPulse",
-					Size = UDim2.fromScale(1, 1),
+					Position = UDim2.fromOffset(2, 2),
+					Size = UDim2.new(1, -4, 1, -4),
 					BackgroundTransparency = 1,
 					BorderSizePixel = 0,
 					ZIndex = 50,
 				})
-				Creator.Corner(pulse, 6)
+				Creator.Corner(pulse, 4)
 				local ps = Creator.Stroke(pulse, Theme.Get("Accent"), 2, 0)
 				pulse.Parent = targetInst
 				Animator.Tween(ps, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
@@ -1181,7 +1290,7 @@ function Window:_buildResizeGrip()
 		for i = 0, 2 do
 			local dot = Creator.New("Frame", {
 				AnchorPoint = Vector2.new(1, 1),
-				Position = UDim2.new(1, -(3 + i * 4), 1, -(3 + (2 - i) * 0)),
+				Position = UDim2.new(1, -(3 + i * 4), 1, -(3 + (2 - i) * 4)),
 				Size = UDim2.fromOffset(2, 2),
 				BackgroundColor3 = Theme.Get("TextDim"),
 				BorderSizePixel = 0,
@@ -1246,24 +1355,70 @@ function Window:_buildMinimizedPill()
 	self._minimizedPill = pill
 	self._pillLabel = pillText
 
-	-- Track pointer distance so dragging the pill never accidentally restores it
+	-- Track active pointer drag distance so dragging never accidentally restores
 	local pressStartPos = nil
+	local activePillInput = nil
+	local pillWasDragged = false
+	local pillChangedConn = nil
+	local pillEndedConn = nil
+
+	local function disconnectPillDrag()
+		if pillChangedConn then
+			pillChangedConn:Disconnect()
+			pillChangedConn = nil
+		end
+		if pillEndedConn then
+			pillEndedConn:Disconnect()
+			pillEndedConn = nil
+		end
+	end
+
+	self.Janitor:Add(disconnectPillDrag)
+
 	self.Janitor:Add(pill.InputBegan:Connect(function(input)
+		if activePillInput then
+			return
+		end
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			activePillInput = input
 			pressStartPos = input.Position
+			pillWasDragged = false
+			disconnectPillDrag()
+			pillChangedConn = UserInputService.InputChanged:Connect(function(moveInput)
+				if not activePillInput then
+					return
+				end
+				if activePillInput.UserInputType == Enum.UserInputType.Touch and moveInput ~= activePillInput then
+					return
+				end
+				if moveInput.UserInputType == Enum.UserInputType.MouseMovement or moveInput.UserInputType == Enum.UserInputType.Touch then
+					if (moveInput.Position - pressStartPos).Magnitude >= 6 then
+						pillWasDragged = true
+					end
+				end
+			end)
+			pillEndedConn = UserInputService.InputEnded:Connect(function(endInput)
+				if not activePillInput then
+					return
+				end
+				local match = endInput == activePillInput
+					or (endInput.UserInputType == Enum.UserInputType.MouseButton1 and activePillInput.UserInputType == Enum.UserInputType.MouseButton1)
+				if match then
+					local wasDragged = pillWasDragged
+					activePillInput = nil
+					pressStartPos = nil
+					pillWasDragged = false
+					disconnectPillDrag()
+					if not wasDragged and self._minimized and self._visible then
+						pillStroke.Color = Theme.Get("Rim")
+						self:Minimize(false)
+					end
+				end
+			end)
 		end
 	end), "Disconnect")
 
-	self.Janitor:Add(pill.InputEnded:Connect(function(input)
-		if (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and pressStartPos then
-			local dist = (input.Position - pressStartPos).Magnitude
-			pressStartPos = nil
-			if dist < 6 then
-				self:Minimize(false)
-			end
-		end
-	end), "Disconnect")
-
+	self._pillStroke = pillStroke
 	self.Janitor:Add(pill.MouseEnter:Connect(function()
 		pillStroke.Color = Theme.Get("Accent")
 	end), "Disconnect")
@@ -1313,9 +1468,17 @@ function Window:_showTooltip(text, anchorObj)
 		return
 	end
 	self._tooltipLabel.Text = tostring(text or "")
+	local origin = self.OverlayLayer and self.OverlayLayer.AbsolutePosition or Vector2.new(0, 0)
+	local overlaySize = self.OverlayLayer and self.OverlayLayer.AbsoluteSize or Vector2.new(1280, 720)
 	local pos = anchorObj.AbsolutePosition
 	local size = anchorObj.AbsoluteSize
-	self._tooltip.Position = UDim2.fromOffset(pos.X + size.X + 8, pos.Y + math.floor((size.Y - 26) * 0.5))
+	local relX = pos.X - origin.X + size.X + 8
+	local relY = pos.Y - origin.Y + math.floor((size.Y - 26) * 0.5)
+	if overlaySize.X > 0 and overlaySize.Y > 0 then
+		relX = math.clamp(relX, 4, math.max(4, overlaySize.X - 120))
+		relY = math.clamp(relY, 4, math.max(4, overlaySize.Y - 30))
+	end
+	self._tooltip.Position = UDim2.fromOffset(relX, relY)
 	self._tooltip.Visible = true
 end
 
@@ -1417,6 +1580,7 @@ function Window:_createTabNavButtons(tab)
 	})
 	sBtn.Parent = self._sidebarScroll
 	Creator.Corner(sBtn, 5)
+	tab.Janitor:Add(sBtn, "Destroy")
 
 	local sBar = Creator.New("Frame", {
 		Name = "Indicator",
@@ -1540,6 +1704,7 @@ function Window:_createTabNavButtons(tab)
 	})
 	rBtn.Parent = self._railScroll
 	Creator.Corner(rBtn, 6)
+	tab.Janitor:Add(rBtn, "Destroy")
 
 	local rBar = Creator.New("Frame", {
 		Name = "Indicator",
@@ -1627,6 +1792,7 @@ function Window:_createTabNavButtons(tab)
 	})
 	mBtn.Parent = self._bottomScroll
 	Creator.Corner(mBtn, 6)
+	tab.Janitor:Add(mBtn, "Destroy")
 
 	local mBar = Creator.New("Frame", {
 		Name = "Indicator",
@@ -1712,7 +1878,7 @@ function Window:_layoutMobileTabWidths()
 	for _, tab in ipairs(self.Tabs) do
 		local entry = self._tabNavEntries[tab]
 		if entry and entry.MobileBtn then
-			entry.MobileBtn.Size = UDim2.fromOffset(targetW, 44)
+			entry.MobileBtn.Size = UDim2.fromOffset(targetW, 42)
 		end
 	end
 end
@@ -1745,7 +1911,12 @@ function Window:_updateTabVisuals(tab)
 	local hasBadge = tab.Badge ~= nil and tostring(tab.Badge) ~= ""
 	entry.SideBadge.Visible = hasBadge
 	entry.SideBadgeText.Text = hasBadge and tostring(tab.Badge) or ""
-	entry.SideLabel.Size = UDim2.new(1, -((entry.SideIcon and 31 or 10) + (hasBadge and 34 or 8)), 1, 0)
+	local badgeReserve = 8
+	if hasBadge then
+		local bw = entry.SideBadge.AbsoluteSize.X
+		badgeReserve = math.max(38, (bw > 0 and (bw + 12) or 42))
+	end
+	entry.SideLabel.Size = UDim2.new(1, -((entry.SideIcon and 31 or 10) + badgeReserve), 1, 0)
 
 	-- Compact rail
 	entry.RailBtn.Visible = visible
@@ -1783,10 +1954,46 @@ function Window:_selectFirstVisibleTab(excludeTab)
 			return
 		end
 	end
+	-- No visible tab remains: clear selection and hide every page cleanly
 	self._selectedTab = nil
+	for _, t in ipairs(self.Tabs) do
+		if t and not t._destroyed then
+			t.Selected = false
+			if t.Page then
+				t.Page.Visible = false
+			end
+			self:_updateTabVisuals(t)
+		end
+	end
+end
+
+function Window:_removeTab(tab)
+	if not tab then
+		return
+	end
+	for i = #self.Tabs, 1, -1 do
+		if self.Tabs[i] == tab then
+			table.remove(self.Tabs, i)
+			break
+		end
+	end
+	self._tabNavEntries[tab] = nil
+	for i = #self._searchables, 1, -1 do
+		local entry = self._searchables[i]
+		if entry and entry.Tab == tab then
+			table.remove(self._searchables, i)
+		end
+	end
+	self:_layoutMobileTabWidths()
+	if self._selectedTab == tab then
+		self:_selectFirstVisibleTab(tab)
+	end
 end
 
 function Window:Tab(optsOrTitle, icon, badge)
+	if self._destroyed then
+		return nil
+	end
 	local opts
 	if type(optsOrTitle) == "string" then
 		opts = {
@@ -1854,6 +2061,9 @@ function Window:Divider()
 end
 
 function Window:SelectTab(tabOrIndex)
+	if self._destroyed then
+		return
+	end
 	local target = nil
 	if type(tabOrIndex) == "number" then
 		target = self.Tabs[tabOrIndex]
@@ -1902,6 +2112,9 @@ function Window:Notify(optsOrTitle, content, notifyType, duration, icon)
 end
 
 function Window:Minimize(minimized)
+	if self._destroyed or not self.MainFrame then
+		return
+	end
 	if minimized == nil then
 		minimized = not self._minimized
 	end
@@ -1915,12 +2128,25 @@ function Window:Minimize(minimized)
 		self:_setSearchOpen(false)
 	end
 	self:_hideTooltip()
+	if self._resetHeaderBtnVisuals then
+		self._resetHeaderBtnVisuals()
+	end
+	if self._pillStroke then
+		self._pillStroke.Color = Theme.Get("Rim")
+	end
 
 	if minimized then
 		self.MainFrame.Visible = false
 		if self._minimizedPill then
 			self._minimizedPill.Visible = self._visible
 			self:UpdateActiveCount()
+			if self._visible then
+				task.defer(function()
+					if not self._destroyed and self._minimizedPill and self._minimizedPill.Visible then
+						self._minimizedPill.Position = self.Responsive:ClampPosition(self._minimizedPill.Position, self._minimizedPill.AbsoluteSize)
+					end
+				end)
+			end
 		end
 	else
 		if self._minimizedPill then
@@ -1935,9 +2161,18 @@ function Window:Minimize(minimized)
 end
 
 function Window:SetVisible(visible)
+	if self._destroyed or not self.MainFrame then
+		return
+	end
 	visible = visible == true
 	self._visible = visible
 	self:_hideTooltip()
+	if self._resetHeaderBtnVisuals then
+		self._resetHeaderBtnVisuals()
+	end
+	if self._pillStroke then
+		self._pillStroke.Color = Theme.Get("Rim")
+	end
 
 	if not visible and self._searchOpen then
 		self:_setSearchOpen(false)
@@ -1962,6 +2197,9 @@ function Window:SetVisible(visible)
 end
 
 function Window:Toggle()
+	if self._destroyed then
+		return
+	end
 	if self._minimized then
 		self:Minimize(false)
 		self:SetVisible(true)
@@ -1971,6 +2209,7 @@ function Window:Toggle()
 end
 
 function Window:SetToggleKey(keyCode)
+	self._suppressToggleUntil = os.clock() + 0.08
 	self._toggleKey = resolveKeyCode(keyCode)
 end
 
@@ -2025,7 +2264,7 @@ function Window:WatchFlag(name, fn)
 	if type(handle) == "table" and type(handle.OnChanged) == "function" then
 		return handle:OnChanged(fn)
 	end
-	return nil
+	return { Connected = false, Disconnect = function() end, Destroy = function() end }
 end
 
 function Window:OnUnload(fn)
@@ -2071,6 +2310,9 @@ function Window:UpdateActiveCount()
 			return
 		end
 		seen[h] = true
+		if h.Instance and h.Instance.Parent == nil then
+			return
+		end
 		if (h.Type == "Toggle" or h.CountsAsActive == true) and h.Value == true then
 			count = count + 1
 		end
@@ -2172,12 +2414,19 @@ function Window:ApplyResponsive(state, force)
 		self._subtitleLabel.Visible = (bp == "desktop")
 	end
 
-	local reserveRight = bp == "mobile" and 165 or (bp == "compact" and 195 or 260)
-	self._headerLeft.Size = UDim2.new(1, -reserveRight, 1, 0)
+	if self._syncHeaderLeftWidth then
+		self._syncHeaderLeftWidth()
+	else
+		local reserveRight = bp == "mobile" and 165 or (bp == "compact" and 195 or 260)
+		self._headerLeft.Size = UDim2.new(1, -reserveRight, 1, 0)
+	end
 
 	-- Search overlay tracks header height
 	self._searchOverlay.Position = UDim2.fromOffset(0, headerH)
 	self._searchOverlay.Size = UDim2.new(1, 0, 1, -headerH)
+
+	-- Keep resize grip accessible on desktop even when resized below 400px
+	local showGrip = not (state.IsMobileDevice == true or (state.ViewportSize and state.ViewportSize.X < 460))
 
 	-- Switch between the 3 true responsive navigation modes
 	if bp == "desktop" then
@@ -2189,7 +2438,8 @@ function Window:ApplyResponsive(state, force)
 
 		self._contentContainer.Position = UDim2.fromOffset(SIDEBAR_WIDTH, headerH)
 		self._contentContainer.Size = UDim2.new(1, -SIDEBAR_WIDTH, 1, -headerH)
-		self._resizeGrip.Visible = true
+		self._resizeGrip.Position = UDim2.new(1, -1, 1, -1)
+		self._resizeGrip.Visible = showGrip
 	elseif bp == "compact" then
 		self._sidebar.Visible = false
 		self._rail.Visible = true
@@ -2199,9 +2449,10 @@ function Window:ApplyResponsive(state, force)
 
 		self._contentContainer.Position = UDim2.fromOffset(RAIL_WIDTH, headerH)
 		self._contentContainer.Size = UDim2.new(1, -RAIL_WIDTH, 1, -headerH)
-		self._resizeGrip.Visible = true
+		self._resizeGrip.Position = UDim2.new(1, -1, 1, -1)
+		self._resizeGrip.Visible = showGrip
 	else
-		-- mobile portrait: bottom thumb-zone tab bar, no resize grip
+		-- mobile portrait: bottom thumb-zone tab bar
 		self._sidebar.Visible = false
 		self._rail.Visible = false
 		self._bottomBar.Visible = true
@@ -2209,7 +2460,8 @@ function Window:ApplyResponsive(state, force)
 
 		self._contentContainer.Position = UDim2.fromOffset(0, headerH)
 		self._contentContainer.Size = UDim2.new(1, 0, 1, -(headerH + MOBILE_NAV_HEIGHT))
-		self._resizeGrip.Visible = false
+		self._resizeGrip.Position = UDim2.new(1, -1, 1, -(MOBILE_NAV_HEIGHT + 1))
+		self._resizeGrip.Visible = showGrip
 		self:_layoutMobileTabWidths()
 	end
 
@@ -2249,6 +2501,7 @@ function Window:AddConfigSection(tab, opts)
 		Placeholder = "default",
 		Default = opts.DefaultProfile or "default",
 		Finished = false,
+		Flag = false,
 	})
 
 	local profilePicker = sec:Dropdown({
@@ -2256,6 +2509,7 @@ function Window:AddConfigSection(tab, opts)
 		Values = config:List(),
 		Placeholder = "No saved profiles",
 		AllowNone = true,
+		Flag = false,
 	})
 
 	local function refreshProfiles(selectName)
@@ -2331,6 +2585,9 @@ function Window:AddConfigSection(tab, opts)
 			end
 			local ok, err = config:Delete(name)
 			refreshProfiles()
+			if autoLoadLabel then
+				autoLoadLabel:SetText("Auto-Load: " .. (config:GetAutoLoad() or "None"))
+			end
 			self:Notify({
 				Title = ok and "Profile Deleted" or "Delete Failed",
 				Content = ok and ("Removed '" .. name .. "'.") or tostring(err),
@@ -2380,6 +2637,7 @@ function Window:AddConfigSection(tab, opts)
 		Title = "Auto-Save Active Profile",
 		Desc = "Debounces saves (1.5s) whenever any flag changes.",
 		Default = false,
+		Flag = false,
 		Callback = function(enabled)
 			if autoSaveDisconnect then
 				autoSaveDisconnect()
@@ -2434,6 +2692,7 @@ function Window:AddThemeSection(tab, opts)
 		Values = Theme.GetPresets(),
 		Default = Theme.ActiveName or "Obsidian",
 		AllowNone = false,
+		Flag = false,
 		Callback = function(preset)
 			if preset then
 				Theme.SetTheme(preset)
@@ -2445,10 +2704,23 @@ function Window:AddThemeSection(tab, opts)
 		Title = "Accent Color",
 		Desc = "Override the accent token live.",
 		Default = Theme.Get("Accent"),
+		Flag = false,
 		Callback = function(color)
 			Theme.SetAccent(color)
 		end,
 	})
+
+	self.Janitor:Add(Theme.Changed:Connect(function(_cur, activeName)
+		if self._destroyed then
+			return
+		end
+		if themeDropdown and activeName and activeName ~= "Custom" and themeDropdown:Get() ~= activeName then
+			themeDropdown:Set(activeName, true)
+		end
+		if accentPicker then
+			accentPicker:Set(Theme.Get("Accent"), true)
+		end
+	end), "Disconnect")
 
 	local toggleKeybind = nil
 	local minimizeBtn = nil
@@ -2461,6 +2733,7 @@ function Window:AddThemeSection(tab, opts)
 			Title = "Toggle UI Keybind",
 			Default = self._toggleKey,
 			Mode = "Always",
+			Flag = false,
 			ChangedCallback = function(newKey)
 				self:SetToggleKey(newKey)
 			end,
@@ -2536,10 +2809,33 @@ function Window:AddSettingsTab(opts)
 	}
 end
 
+local ALLOWED_BUILD_TYPES = {
+	Toggle = true,
+	Slider = true,
+	Dropdown = true,
+	Button = true,
+	Input = true,
+	Keybind = true,
+	Colorpicker = true,
+	Paragraph = true,
+	Label = true,
+	Divider = true,
+}
+
 function Window:Build(schema)
 	local result = { Tabs = {}, Sections = {}, Controls = {} }
 	if type(schema) ~= "table" then
 		return result
+	end
+
+	local function cloneSpec(src, skipKeys)
+		local out = {}
+		for k, v in pairs(src) do
+			if not (skipKeys and skipKeys[k]) then
+				out[k] = v
+			end
+		end
+		return out
 	end
 
 	local function buildItems(container, items)
@@ -2549,9 +2845,10 @@ function Window:Build(schema)
 		for _, item in ipairs(items) do
 			if type(item) == "table" then
 				local kind = item.Type
-				local ctor = kind and container[kind]
+				local ctor = (kind and ALLOWED_BUILD_TYPES[kind]) and container[kind] or nil
 				if type(ctor) == "function" then
-					local handle = ctor(container, item)
+					local specCopy = cloneSpec(item, { Type = true })
+					local handle = ctor(container, specCopy)
 					if handle then
 						table.insert(result.Controls, handle)
 						if handle.Flag and result.Controls[handle.Flag] == nil then
@@ -2567,7 +2864,8 @@ function Window:Build(schema)
 
 	for _, tabSpec in ipairs(schema) do
 		if type(tabSpec) == "table" then
-			local tab = self:Tab(tabSpec)
+			local tabCopy = cloneSpec(tabSpec, { Items = true, Sections = true })
+			local tab = self:Tab(tabCopy)
 			result.Tabs[tab.Title] = tab
 			table.insert(result.Tabs, tab)
 
@@ -2577,7 +2875,8 @@ function Window:Build(schema)
 			if type(tabSpec.Sections) == "table" then
 				for _, secSpec in ipairs(tabSpec.Sections) do
 					if type(secSpec) == "table" then
-						local sec = tab:Section(secSpec)
+						local secCopy = cloneSpec(secSpec, { Items = true })
+						local sec = tab:Section(secCopy)
 						result.Sections[sec.Title] = sec
 						table.insert(result.Sections, sec)
 						buildItems(sec, secSpec.Items)
@@ -2610,6 +2909,17 @@ function Window:Destroy()
 	local registry = Environment.GetGlobalRegistry()
 	if registry and registry[self._registryKey] == self then
 		registry[self._registryKey] = nil
+	end
+
+	if self.Lib and type(self.Lib._windows) == "table" then
+		for i = #self.Lib._windows, 1, -1 do
+			if self.Lib._windows[i] == self then
+				table.remove(self.Lib._windows, i)
+			end
+		end
+		if self.Lib._activeWindow == self then
+			self.Lib._activeWindow = nil
+		end
 	end
 
 	if self.Notifications then

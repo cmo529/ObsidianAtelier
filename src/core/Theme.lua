@@ -9,7 +9,10 @@ local function _toColor3(value)
 		return value
 	end
 	if type(value) == "string" then
-		return Theme.Hex(value)
+		local clean = value:gsub("#", ""):gsub("%s+", "")
+		if (#clean == 3 or #clean == 6) and clean:match("^[0-9a-fA-F]+$") ~= nil then
+			return Theme.Hex(clean)
+		end
 	end
 	return nil
 end
@@ -164,11 +167,24 @@ end
 Theme.ActiveName = "Obsidian"
 Theme.Changed = Signal.new()
 
--- Centralized weak-keyed binding registry (zero RBXScriptConnections per bind)
-local _bindings = setmetatable({}, { __mode = "k" })
+-- Strong binding registry cleaned deterministically via Inst.Destroying
+-- (avoids Roblox Luau weak-key GC evicting still-live Instances without Lua refs)
+local _bindings = {}
+local _destroyConns = {}
 
 local function _setProp(inst, prop, value)
 	inst[prop] = value
+end
+
+local function _cleanupInstance(inst)
+	_bindings[inst] = nil
+	local dconn = _destroyConns[inst]
+	if dconn then
+		_destroyConns[inst] = nil
+		pcall(function()
+			dconn:Disconnect()
+		end)
+	end
 end
 
 local function _applyBindings(inst, propMap)
@@ -187,7 +203,7 @@ local function _applyBindings(inst, propMap)
 			if Theme.Current[target] ~= nil then
 				color = Theme.Current[target]
 			elseif target:sub(1, 1) == "#" then
-				color = Theme.Hex(target)
+				color = _toColor3(target)
 			end
 		elseif typeof(target) == "Color3" then
 			color = target
@@ -199,8 +215,19 @@ local function _applyBindings(inst, propMap)
 end
 
 local function _applyAllBindings()
+	-- Snapshot before iterating so callbacks creating new bindings stay safe
+	local snapshot = {}
+	local count = 0
 	for inst, propMap in pairs(_bindings) do
-		_applyBindings(inst, propMap)
+		count = count + 1
+		snapshot[count] = { inst, propMap }
+	end
+	for i = 1, count do
+		local pair = snapshot[i]
+		local inst = pair[1]
+		if _bindings[inst] ~= nil then
+			_applyBindings(inst, pair[2])
+		end
 	end
 end
 
@@ -223,6 +250,11 @@ function Theme.Bind(inst, propMap, janitor)
 	if not entry then
 		entry = {}
 		_bindings[inst] = entry
+		pcall(function()
+			_destroyConns[inst] = inst.Destroying:Connect(function()
+				_cleanupInstance(inst)
+			end)
+		end)
 	end
 	local ownedKeys = {}
 	for prop, target in pairs(propMap) do
@@ -245,7 +277,7 @@ function Theme.Bind(inst, propMap, janitor)
 				end
 			end
 			if next(currentEntry) == nil then
-				_bindings[inst] = nil
+				_cleanupInstance(inst)
 			end
 		end
 	end

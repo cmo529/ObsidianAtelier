@@ -172,7 +172,10 @@ function Creator.Keycap(props, children, janitor)
 	end
 
 	local bindJanitor = janitor or opts.Janitor
-	Theme.Bind(frame, { BackgroundColor3 = bgToken }, bindJanitor)
+	local hasCustomBgBinding = type(opts.ThemeBindings) == "table" and opts.ThemeBindings.BackgroundColor3 ~= nil
+	if not hasCustomBgBinding and (opts.BackgroundColor3 == nil or opts.BgToken ~= nil) then
+		Theme.Bind(frame, { BackgroundColor3 = bgToken }, bindJanitor)
+	end
 	if type(opts.ThemeBindings) == "table" then
 		Theme.Bind(frame, opts.ThemeBindings, bindJanitor)
 	end
@@ -215,7 +218,10 @@ function Creator.Recessed(props, children, janitor)
 	end
 
 	local bindJanitor = janitor or opts.Janitor
-	Theme.Bind(frame, { BackgroundColor3 = bgToken }, bindJanitor)
+	local hasCustomBgBinding = type(opts.ThemeBindings) == "table" and opts.ThemeBindings.BackgroundColor3 ~= nil
+	if not hasCustomBgBinding and (opts.BackgroundColor3 == nil or opts.BgToken ~= nil) then
+		Theme.Bind(frame, { BackgroundColor3 = bgToken }, bindJanitor)
+	end
 	if type(opts.ThemeBindings) == "table" then
 		Theme.Bind(frame, opts.ThemeBindings, bindJanitor)
 	end

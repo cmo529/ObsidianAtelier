@@ -177,7 +177,9 @@ function Notifications:Notify(opts)
 
 	self._counter = self._counter + 1
 	local order = self._counter
+	local toastKey = "toast_" .. tostring(order)
 	local toastJanitor = Janitor.new()
+	self._janitor:Add(toastJanitor, "Destroy", toastKey)
 
 	local wrapper = Creator.New("Frame", {
 		Name = "Toast_" .. tostring(order),
@@ -384,6 +386,7 @@ function Notifications:Notify(opts)
 		Animator.Cancel(card)
 
 		if immediate or self._destroyed or not card.Parent then
+			self._janitor:RemoveNoClean(toastKey)
 			toastJanitor:Destroy()
 			return
 		end
@@ -393,6 +396,7 @@ function Notifications:Notify(opts)
 			Position = UDim2.new(1, 24, 0, 0),
 			BackgroundTransparency = 0.6,
 		}, function()
+			self._janitor:RemoveNoClean(toastKey)
 			toastJanitor:Destroy()
 		end)
 	end

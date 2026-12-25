@@ -100,11 +100,19 @@ local function createLockOverlay(parent, janitor)
 		Font = Enum.Font.GothamMedium,
 		Text = "Locked",
 		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Get("Warning"),
 		ZIndex = 22,
 		Parent = badge,
 	})
 	Theme.Bind(lockLabel, { TextColor3 = "Warning" }, janitor)
+	local sizeCap = Creator.New("UISizeConstraint", {
+		MaxSize = Vector2.new(220, 20),
+		Parent = badge,
+	})
+	janitor:Add(overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		sizeCap.MaxSize = Vector2.new(math.max(80, overlay.AbsoluteSize.X - 20), 20)
+	end))
 
 	return overlay, lockLabel
 end
@@ -204,21 +212,35 @@ function Keybind.new(ctx, options)
 		Position = UDim2.new(1, 0, 0.5, 0),
 		AutomaticSize = Enum.AutomaticSize.X,
 		Size = UDim2.fromOffset(48, 24),
+		ZIndex = 3,
 	}, nil, janitor)
 	keyBadge.Parent = content
-	Creator.Padding(keyBadge, 0, 9, 0, 9)
 	local badgeStroke = keyBadge:FindFirstChildOfClass("UIStroke")
+
+	local keyInner = Creator.New("Frame", {
+		Name = "KeyInner",
+		BackgroundTransparency = 1,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.fromScale(0, 1),
+		ZIndex = 4,
+		Parent = keyBadge,
+	})
+	Creator.Padding(keyInner, 0, 9, 0, 9)
 
 	local keyLabel = Creator.New("TextLabel", {
 		Name = "KeyText",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
 		AutomaticSize = Enum.AutomaticSize.X,
 		Size = UDim2.fromOffset(0, 24),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.RobotoMono,
 		Text = formatKeyName(boundKey),
 		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Center,
 		TextColor3 = Theme.Get("TextPrimary"),
-		Parent = keyBadge,
+		ZIndex = 4,
+		Parent = keyInner,
 	})
 
 	local badgeBtn = Creator.New("TextButton", {
@@ -233,9 +255,33 @@ function Keybind.new(ctx, options)
 
 	local lockOverlay, lockLabel = createLockOverlay(root, janitor)
 
+	local function setWindowCapturing(active)
+		local win = ctx and ctx.Window
+		if not win then
+			return
+		end
+		if active then
+			win._keybindCapturing = (win._keybindCapturing or 0) + 1
+		else
+			task.defer(function()
+				if win._keybindCapturing and win._keybindCapturing > 0 then
+					win._keybindCapturing = win._keybindCapturing - 1
+				end
+			end)
+		end
+	end
+
+	local function setListening(nextState)
+		if listening == nextState then
+			return
+		end
+		listening = nextState
+		setWindowCapturing(listening)
+	end
+
 	local function refreshVisuals()
 		if listening then
-			keyLabel.Text = "Press any key..."
+			keyLabel.Text = "Press key..."
 			keyLabel.TextColor3 = Theme.Get("Accent")
 			if badgeStroke then
 				Animator.Tween(badgeStroke, Animator.Presets.Fast, { Color = Theme.Get("Accent") })
@@ -246,6 +292,16 @@ function Keybind.new(ctx, options)
 			if badgeStroke then
 				local rimColor = activeState and Theme.Get("RimActive") or Theme.Get("Rim")
 				Animator.Tween(badgeStroke, Animator.Presets.Fast, { Color = rimColor })
+			end
+		end
+	end
+
+	local function releaseHold()
+		if mode == "Hold" and activeState then
+			activeState = false
+			refreshVisuals()
+			if callback then
+				Environment.SafeCall(callback, false)
 			end
 		end
 	end
@@ -285,9 +341,10 @@ function Keybind.new(ctx, options)
 	end
 
 	function handle:Set(val, silent)
+		releaseHold()
 		boundKey = normalizeKeyCode(val)
 		handle.Value = boundKey
-		listening = false
+		setListening(false)
 		refreshVisuals()
 		if not silent then
 			changedSignal:Fire(boundKey)
@@ -313,17 +370,24 @@ function Keybind.new(ctx, options)
 		descText = (str and str ~= "") and tostring(str) or nil
 		descLabel.Text = descText or ""
 		descLabel.Visible = descText ~= nil
+		handle:ApplyResponsive(currentBp)
 		return handle
 	end
 
 	function handle:SetVisible(bool)
 		root.Visible = bool == true
+		if not bool then
+			releaseHold()
+			setListening(false)
+			refreshVisuals()
+		end
 		return handle
 	end
 
 	function handle:Lock(reason)
 		locked = true
-		listening = false
+		releaseHold()
+		setListening(false)
 		refreshVisuals()
 		lockLabel.Text = (reason and tostring(reason) ~= "") and tostring(reason) or "Locked"
 		lockOverlay.Visible = true
@@ -341,6 +405,8 @@ function Keybind.new(ctx, options)
 		if currentBp == "mobile" then
 			padding.PaddingTop = UDim.new(0, 10)
 			padding.PaddingBottom = UDim.new(0, 10)
+			padding.PaddingLeft = UDim.new(0, 12)
+			padding.PaddingRight = UDim.new(0, 12)
 			keyBadge.Size = UDim2.fromOffset(56, 30)
 			keyLabel.Size = UDim2.fromOffset(0, 30)
 			root.Size = UDim2.new(1, 0, 0, 44)
@@ -365,7 +431,14 @@ function Keybind.new(ctx, options)
 	end
 
 	function handle:Destroy()
-		listening = false
+		releaseHold()
+		if listening then
+			listening = false
+			local win = ctx and ctx.Window
+			if win and win._keybindCapturing and win._keybindCapturing > 0 then
+				win._keybindCapturing = win._keybindCapturing - 1
+			end
+		end
 		janitor:Destroy()
 	end
 
@@ -373,8 +446,15 @@ function Keybind.new(ctx, options)
 		if locked then
 			return
 		end
-		listening = not listening
+		if not listening then
+			releaseHold()
+		end
+		setListening(not listening)
 		refreshVisuals()
+	end))
+
+	janitor:Add(UserInputService.WindowFocusReleased:Connect(function()
+		releaseHold()
 	end))
 
 	janitor:Add(UserInputService.InputBegan:Connect(function(input, gameProcessed)
@@ -422,13 +502,7 @@ function Keybind.new(ctx, options)
 			return
 		end
 		if mode == "Hold" and boundKey ~= Enum.KeyCode.None and input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == boundKey then
-			if activeState then
-				activeState = false
-				refreshVisuals()
-				if callback then
-					Environment.SafeCall(callback, false)
-				end
-			end
+			releaseHold()
 		end
 	end))
 

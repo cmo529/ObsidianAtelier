@@ -49,7 +49,11 @@ local function _cleanupEntry(obj, method)
 		pcall(obj)
 	elseif method == "__cancel" or t == "thread" then
 		if type(task) == "table" and type(task.cancel) == "function" then
-			pcall(task.cancel, obj)
+			if obj ~= coroutine.running() then
+				pcall(task.cancel, obj)
+			else
+				pcall(task.defer, task.cancel, obj)
+			end
 		end
 	elseif type(method) == "string" then
 		pcall(function()
@@ -91,7 +95,9 @@ function Janitor:Add(obj, methodNameOrIndex, explicitIndex)
 	if explicitIndex ~= nil then
 		method = methodNameOrIndex
 	elseif methodNameOrIndex ~= nil then
-		if type(methodNameOrIndex) == "string" and _safeTypeof(obj) ~= "function" and _isCallableMember(obj, methodNameOrIndex) then
+		if methodNameOrIndex == "__call" or methodNameOrIndex == "__cancel" then
+			method = methodNameOrIndex
+		elseif type(methodNameOrIndex) == "string" and _safeTypeof(obj) ~= "function" and _isCallableMember(obj, methodNameOrIndex) then
 			method = methodNameOrIndex
 		else
 			key = methodNameOrIndex
@@ -108,7 +114,9 @@ function Janitor:Add(obj, methodNameOrIndex, explicitIndex)
 	end
 
 	if key == nil then
-		self._nextId += 1
+		repeat
+			self._nextId += 1
+		until self._items[self._nextId] == nil
 		key = self._nextId
 	elseif self._items[key] ~= nil and self._items[key] ~= obj then
 		self:Remove(key)
@@ -163,22 +171,24 @@ function Janitor:Cleanup()
 	end
 	self._cleaning = true
 
-	local items = self._items
-	local methods = self._methods
-	local order = self._order
+	repeat
+		local items = self._items
+		local methods = self._methods
+		local order = self._order
 
-	self._items = {}
-	self._methods = {}
-	self._order = {}
+		self._items = {}
+		self._methods = {}
+		self._order = {}
 
-	-- Clean up in reverse insertion order (LIFO)
-	for i = #order, 1, -1 do
-		local key = order[i]
-		local obj = items[key]
-		if obj ~= nil then
-			_cleanupEntry(obj, methods[key])
+		-- Clean up in reverse insertion order (LIFO)
+		for i = #order, 1, -1 do
+			local key = order[i]
+			local obj = items[key]
+			if obj ~= nil then
+				_cleanupEntry(obj, methods[key])
+			end
 		end
-	end
+	until not self._destroyed or #self._order == 0
 
 	self._cleaning = false
 	return self
@@ -199,7 +209,7 @@ function Janitor:Destroy()
 end
 
 function Janitor:LinkToInstance(inst)
-	if inst == nil then
+	if inst == nil or self._destroyed then
 		return nil
 	end
 

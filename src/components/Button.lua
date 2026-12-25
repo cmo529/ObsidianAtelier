@@ -1,6 +1,8 @@
 -- Obsidian Atelier :: Button Component
 -- Top-lit tactile keycap button with Secondary / Primary / Danger variants and press feedback.
 
+local UserInputService = game:GetService("UserInputService")
+
 local Signal = require("core/Signal")
 local Janitor = require("core/Janitor")
 local Environment = require("core/Environment")
@@ -61,11 +63,19 @@ local function createLockOverlay(parent, janitor)
 		Font = Enum.Font.GothamMedium,
 		Text = "Locked",
 		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Get("Warning"),
 		ZIndex = 22,
 		Parent = badge,
 	})
 	Theme.Bind(lockLabel, { TextColor3 = "Warning" }, janitor)
+	local sizeCap = Creator.New("UISizeConstraint", {
+		MaxSize = Vector2.new(220, 20),
+		Parent = badge,
+	})
+	janitor:Add(overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		sizeCap.MaxSize = Vector2.new(math.max(80, overlay.AbsoluteSize.X - 20), 20)
+	end))
 
 	return overlay, lockLabel
 end
@@ -284,8 +294,10 @@ function Button.new(ctx, options)
 		if locked then
 			return handle
 		end
-		Animator.Tween(uiScale, Animator.Presets.Fast, { Scale = 0.975 }, function()
-			Animator.Tween(uiScale, Animator.Presets.Spring, { Scale = 1 })
+		Animator.Tween(uiScale, Animator.Presets.Fast, { Scale = 0.975 }, function(playbackState)
+			if playbackState == Enum.PlaybackState.Completed then
+				Animator.Tween(uiScale, Animator.Presets.Spring, { Scale = 1 })
+			end
 		end)
 		firedSignal:Fire()
 		if callback then
@@ -309,6 +321,7 @@ function Button.new(ctx, options)
 		descText = (str and str ~= "") and tostring(str) or nil
 		descLabel.Text = descText or ""
 		descLabel.Visible = descText ~= nil
+		handle:ApplyResponsive(currentBp)
 		return handle
 	end
 
@@ -359,7 +372,7 @@ function Button.new(ctx, options)
 	end
 
 	janitor:Add(hitbox.MouseEnter:Connect(function()
-		if locked then
+		if locked or (UserInputService.TouchEnabled and not UserInputService.MouseEnabled) then
 			return
 		end
 		hovered = true

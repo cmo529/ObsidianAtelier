@@ -15,11 +15,17 @@ local Slider = {}
 
 local function inferPrecision(step)
 	local s = tostring(step or 1)
+	local exp = string.match(s, "[eE]%-(%d+)")
+	if exp then
+		return tonumber(exp) or 0
+	end
 	local dot = string.find(s, ".", 1, true)
 	if not dot then
 		return 0
 	end
-	return #s - dot
+	local frac = string.sub(s, dot + 1)
+	frac = string.match(frac, "^(%d+)") or ""
+	return #frac
 end
 
 local function createLockOverlay(parent, janitor)
@@ -72,11 +78,19 @@ local function createLockOverlay(parent, janitor)
 		Font = Enum.Font.GothamMedium,
 		Text = "Locked",
 		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Get("Warning"),
 		ZIndex = 22,
 		Parent = badge,
 	})
 	Theme.Bind(lockLabel, { TextColor3 = "Warning" }, janitor)
+	local sizeCap = Creator.New("UISizeConstraint", {
+		MaxSize = Vector2.new(220, 20),
+		Parent = badge,
+	})
+	janitor:Add(overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		sizeCap.MaxSize = Vector2.new(math.max(80, overlay.AbsoluteSize.X - 20), 20)
+	end))
 
 	return overlay, lockLabel
 end
@@ -95,21 +109,32 @@ function Slider.new(ctx, options)
 		maxVal = minVal + 1
 	end
 
+	local function isFinite(n)
+		return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+	end
+
 	local precision = tonumber(options.Precision)
+	if precision ~= nil and not isFinite(precision) then
+		precision = nil
+	end
 	local step = tonumber(options.Step)
+	if step ~= nil and (not isFinite(step) or step <= 0) then
+		step = nil
+	end
 	if not step then
 		if precision and precision > 0 then
-			step = 10 ^ (-precision)
+			step = 10 ^ (-math.max(0, math.floor(precision)))
 		else
 			step = 1
 		end
 	end
-	if step <= 0 then
+	if not isFinite(step) or step <= 0 then
 		step = 1
 	end
 	if not precision then
 		precision = inferPrecision(step)
 	end
+	precision = math.max(0, math.floor(precision))
 
 	local prefix = tostring(options.Prefix or "")
 	local suffix = tostring(options.Suffix or "")
@@ -132,19 +157,36 @@ function Slider.new(ctx, options)
 
 	local function clampAndSnap(raw)
 		local n = tonumber(raw)
-		if not n then
+		if not isFinite(n) then
 			n = minVal
 		end
 		n = math.clamp(n, minVal, maxVal)
 		local snapped = math.floor(((n - minVal) / step) + 0.5) * step + minVal
+		if not isFinite(snapped) then
+			snapped = minVal
+		end
 		snapped = math.clamp(snapped, minVal, maxVal)
-		local mult = 10 ^ math.max(0, math.floor(precision))
-		return math.floor(snapped * mult + 0.5) / mult
+		local mult = 10 ^ precision
+		local out = math.floor(snapped * mult + 0.5) / mult
+		if out == 0 then
+			out = 0
+		end
+		return out
 	end
 
 	local function formatValue(v)
+		if not isFinite(v) then
+			v = minVal
+		end
+		if v == 0 then
+			v = 0
+		end
 		if precision > 0 then
-			return prefix .. string.format("%." .. tostring(precision) .. "f", v) .. suffix
+			local txt = string.format("%." .. tostring(precision) .. "f", v)
+			if txt == ("-" .. string.format("%." .. tostring(precision) .. "f", 0)) then
+				txt = string.format("%." .. tostring(precision) .. "f", 0)
+			end
+			return prefix .. txt .. suffix
 		end
 		return prefix .. tostring(math.floor(v + 0.5)) .. suffix
 	end
@@ -213,16 +255,26 @@ function Slider.new(ctx, options)
 
 	local valueLabel = Creator.New("TextLabel", {
 		Name = "ValueText",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
 		AutomaticSize = Enum.AutomaticSize.X,
 		Size = UDim2.fromOffset(0, 20),
 		BackgroundTransparency = 1,
 		Font = Enum.Font.RobotoMono,
 		Text = formatValue(currentValue),
 		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Center,
 		TextColor3 = Theme.Get("Accent"),
 		Parent = valueBadge,
 	})
 	Theme.Bind(valueLabel, { TextColor3 = "Accent" }, janitor)
+
+	local function syncTitleWidth()
+		local bw = valueBadge.AbsoluteSize.X
+		local reserve = (bw > 0 and (bw + 10) or 86)
+		titleLabel.Size = UDim2.new(1, -reserve, 1, 0)
+	end
+	janitor:Add(valueBadge:GetPropertyChangedSignal("AbsoluteSize"):Connect(syncTitleWidth))
 
 	local descLabel = Creator.New("TextLabel", {
 		Name = "Desc",
@@ -253,8 +305,8 @@ function Slider.new(ctx, options)
 	local track = Creator.Recessed({
 		Name = "Track",
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 0, 0.5, 0),
-		Size = UDim2.new(1, 0, 0, 6),
+		Position = UDim2.new(0, 10, 0.5, 0),
+		Size = UDim2.new(1, -20, 0, 6),
 	}, nil, janitor)
 	track.Parent = trackArea
 	track.ClipsDescendants = true
@@ -282,8 +334,9 @@ function Slider.new(ctx, options)
 		BackgroundColor3 = Theme.Get("TextPrimary"),
 		BorderSizePixel = 0,
 		ZIndex = 3,
-		Parent = trackArea,
+		Parent = track,
 	})
+	track.ClipsDescendants = false
 	Creator.Corner(thumb, 999)
 	local thumbStroke = Creator.Stroke(thumb, "Accent", 2, 0)
 	Theme.Bind(thumb, { BackgroundColor3 = "TextPrimary" }, janitor)
@@ -305,6 +358,8 @@ function Slider.new(ctx, options)
 			Animator.Tween(fill, Animator.Presets.Fast, { Size = UDim2.new(ratio, 0, 1, 0) })
 			Animator.Tween(thumb, Animator.Presets.Fast, { Position = UDim2.new(ratio, 0, 0.5, 0) })
 		else
+			Animator.Cancel(fill)
+			Animator.Cancel(thumb)
 			fill.Size = UDim2.new(ratio, 0, 1, 0)
 			thumb.Position = UDim2.new(ratio, 0, 0.5, 0)
 		end
@@ -364,6 +419,9 @@ function Slider.new(ctx, options)
 
 	function handle:SetVisible(bool)
 		root.Visible = bool == true
+		if not bool then
+			stopDrag(false)
+		end
 		return handle
 	end
 
@@ -395,6 +453,10 @@ function Slider.new(ctx, options)
 		stopDrag(false)
 	end)
 
+	janitor:Add(UserInputService.WindowFocusReleased:Connect(function()
+		stopDrag(true)
+	end))
+
 	function handle:Lock(reason)
 		locked = true
 		stopDrag(false)
@@ -414,8 +476,11 @@ function Slider.new(ctx, options)
 		if currentBp == "mobile" then
 			padding.PaddingTop = UDim.new(0, 10)
 			padding.PaddingBottom = UDim.new(0, 12)
+			padding.PaddingLeft = UDim.new(0, 12)
+			padding.PaddingRight = UDim.new(0, 12)
 			trackArea.Size = UDim2.new(1, 0, 0, 28)
-			track.Size = UDim2.new(1, 0, 0, 8)
+			track.Size = UDim2.new(1, -24, 0, 8)
+			track.Position = UDim2.new(0, 12, 0.5, 0)
 			thumb.Size = UDim2.fromOffset(18, 18)
 			root.Size = UDim2.new(1, 0, 0, 62)
 		elseif currentBp == "compact" then
@@ -424,7 +489,8 @@ function Slider.new(ctx, options)
 			padding.PaddingLeft = UDim.new(0, 10)
 			padding.PaddingRight = UDim.new(0, 10)
 			trackArea.Size = UDim2.new(1, 0, 0, 22)
-			track.Size = UDim2.new(1, 0, 0, 6)
+			track.Size = UDim2.new(1, -20, 0, 6)
+			track.Position = UDim2.new(0, 10, 0.5, 0)
 			thumb.Size = UDim2.fromOffset(14, 14)
 			root.Size = UDim2.new(1, 0, 0, 56)
 		else
@@ -433,7 +499,8 @@ function Slider.new(ctx, options)
 			padding.PaddingLeft = UDim.new(0, 12)
 			padding.PaddingRight = UDim.new(0, 12)
 			trackArea.Size = UDim2.new(1, 0, 0, 20)
-			track.Size = UDim2.new(1, 0, 0, 6)
+			track.Size = UDim2.new(1, -20, 0, 6)
+			track.Position = UDim2.new(0, 10, 0.5, 0)
 			thumb.Size = UDim2.fromOffset(14, 14)
 			root.Size = UDim2.new(1, 0, 0, 54)
 		end

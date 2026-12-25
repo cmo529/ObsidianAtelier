@@ -3,7 +3,8 @@
 local Icons = {}
 
 local _registry = {}
-local _colorTargets = setmetatable({}, { __mode = "k" })
+-- Strong map cleared on root.Destroying so Luau GC never drops live icons
+local _colorTargets = {}
 
 local function _newFrame(parent, props)
 	local f = Instance.new("Frame")
@@ -476,6 +477,18 @@ function Icons.SetColor(inst, color3)
 			inst.ImageColor3 = color3
 		elseif inst:IsA("TextLabel") or inst:IsA("TextButton") then
 			inst.TextColor3 = color3
+		elseif inst:IsA("Frame") then
+			for _, desc in ipairs(inst:GetDescendants()) do
+				if desc:IsA("UIStroke") then
+					desc.Color = color3
+				elseif desc:IsA("Frame") and desc.BackgroundTransparency < 1 then
+					desc.BackgroundColor3 = color3
+				elseif desc:IsA("ImageLabel") or desc:IsA("ImageButton") then
+					desc.ImageColor3 = color3
+				elseif desc:IsA("TextLabel") or desc:IsA("TextButton") then
+					desc.TextColor3 = color3
+				end
+			end
 		end
 	end)
 end
@@ -512,6 +525,9 @@ function Icons.Create(icon, props, parent)
 		root.BackgroundTransparency = 1
 		root.BorderSizePixel = 0
 		root.Size = size
+		local arc = Instance.new("UIAspectRatioConstraint")
+		arc.AspectRatio = 1
+		arc.Parent = root
 		def(root, targets, color)
 	elseif type(def) == "table" and type(def.glyph) == "string" then
 		root = Instance.new("TextLabel")
@@ -533,6 +549,9 @@ function Icons.Create(icon, props, parent)
 		root.Size = size
 		_ring(root, targets, 0.50, 0.50, 0.62, color, 1.4)
 		_dot(root, targets, 0.50, 0.50, 0.20, color)
+		local arc = Instance.new("UIAspectRatioConstraint")
+		arc.AspectRatio = 1
+		arc.Parent = root
 	end
 
 	for k, v in pairs(opts) do
@@ -544,6 +563,11 @@ function Icons.Create(icon, props, parent)
 	end
 
 	_colorTargets[root] = targets
+	pcall(function()
+		root.Destroying:Connect(function()
+			_colorTargets[root] = nil
+		end)
+	end)
 
 	local targetParent = parent or opts.Parent
 	if targetParent ~= nil then

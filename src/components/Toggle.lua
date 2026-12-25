@@ -63,11 +63,19 @@ local function createLockOverlay(parent, janitor)
 		Font = Enum.Font.GothamMedium,
 		Text = "Locked",
 		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Get("Warning"),
 		ZIndex = 22,
 		Parent = badge,
 	})
 	Theme.Bind(lockLabel, { TextColor3 = "Warning" }, janitor)
+	local sizeCap = Creator.New("UISizeConstraint", {
+		MaxSize = Vector2.new(220, 20),
+		Parent = badge,
+	})
+	janitor:Add(overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		sizeCap.MaxSize = Vector2.new(math.max(80, overlay.AbsoluteSize.X - 20), 20)
+	end))
 
 	return overlay, lockLabel
 end
@@ -350,10 +358,7 @@ function Toggle.new(ctx, options)
 		task.spawn(function()
 			while not destroyed and state and loopGen == myGen and loopFn do
 				local ok, res = Environment.SafeCall(loopFn)
-				if not ok then
-					break
-				end
-				if res == false then
+				if ok and res == false then
 					if loopGen == myGen and state then
 						handle:Set(false, false)
 					end
@@ -408,6 +413,7 @@ function Toggle.new(ctx, options)
 	end
 
 	function handle:Set(val, silent)
+		local wasState = state
 		local newState = val == true
 		state = newState
 		handle.Value = state
@@ -415,9 +421,9 @@ function Toggle.new(ctx, options)
 		applyVisuals(true)
 		notifyActiveCount()
 
-		if state then
+		if state and not wasState then
 			startLoop()
-		else
+		elseif not state then
 			stopLoop()
 		end
 
@@ -445,6 +451,7 @@ function Toggle.new(ctx, options)
 		descText = (str and str ~= "") and tostring(str) or nil
 		descLabel.Text = descText or ""
 		descLabel.Visible = descText ~= nil
+		handle:ApplyResponsive(currentBp)
 		return handle
 	end
 
@@ -529,9 +536,6 @@ function Toggle.new(ctx, options)
 	if options.Locked then
 		handle:Lock(options.LockReason)
 	end
-	if state and loopFn then
-		startLoop()
-	end
 
 	if flag and ctx and ctx.Window and ctx.Window.RegisterFlag then
 		ctx.Window:RegisterFlag(flag, handle)
@@ -546,6 +550,9 @@ function Toggle.new(ctx, options)
 	end
 	if ctx and ctx.Janitor then
 		ctx.Janitor:Add(handle)
+	end
+	if state and loopFn then
+		task.defer(startLoop)
 	end
 
 	return handle

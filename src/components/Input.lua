@@ -80,11 +80,19 @@ local function createLockOverlay(parent, janitor)
 		Font = Enum.Font.GothamMedium,
 		Text = "Locked",
 		TextSize = 10,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		TextColor3 = Theme.Get("Warning"),
 		ZIndex = 22,
 		Parent = badge,
 	})
 	Theme.Bind(lockLabel, { TextColor3 = "Warning" }, janitor)
+	local sizeCap = Creator.New("UISizeConstraint", {
+		MaxSize = Vector2.new(220, 20),
+		Parent = badge,
+	})
+	janitor:Add(overlay:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		sizeCap.MaxSize = Vector2.new(math.max(80, overlay.AbsoluteSize.X - 20), 20)
+	end))
 
 	return overlay, lockLabel
 end
@@ -121,7 +129,8 @@ function Input.new(ctx, options)
 
 	local focused = false
 	local locked = false
-	local suppressingText = false
+	local lastAppliedText = tostring(currentValue)
+	local ignoreFocusClear = false
 	local currentBp = "desktop"
 
 	if ctx and ctx.Window and ctx.Window.Responsive and ctx.Window.Responsive.GetState then
@@ -220,6 +229,7 @@ function Input.new(ctx, options)
 		TextXAlignment = Enum.TextXAlignment.Left,
 		TextColor3 = Theme.Get("TextPrimary"),
 		ClearTextOnFocus = clearOnFocus,
+		ClipsDescendants = true,
 		Parent = well,
 	})
 	Theme.Bind(box, {
@@ -257,16 +267,18 @@ function Input.new(ctx, options)
 	end
 
 	function handle:Set(val, silent)
-		suppressingText = true
+		local formatted
 		if isNumeric then
-			currentValue = tonumber(val) or 0
-			box.Text = tostring(currentValue)
+			local n = tonumber(val)
+			currentValue = (n and n == n and n ~= math.huge and n ~= -math.huge) and n or 0
+			formatted = tostring(currentValue)
 		else
 			currentValue = tostring(val == nil and "" or val)
-			box.Text = currentValue
+			formatted = currentValue
 		end
+		lastAppliedText = formatted
+		box.Text = formatted
 		handle.Value = currentValue
-		suppressingText = false
 
 		if not silent then
 			changedSignal:Fire(currentValue)
@@ -302,7 +314,14 @@ function Input.new(ctx, options)
 
 	function handle:Lock(reason)
 		locked = true
+		focused = false
 		box.TextEditable = false
+		if box:IsFocused() then
+			box:ReleaseFocus()
+		end
+		if wellStroke then
+			Animator.Tween(wellStroke, Animator.Presets.Fast, { Color = Theme.Get("Rim") })
+		end
 		lockLabel.Text = (reason and tostring(reason) ~= "") and tostring(reason) or "Locked"
 		lockOverlay.Visible = true
 		return handle
@@ -349,34 +368,66 @@ function Input.new(ctx, options)
 			return
 		end
 		focused = true
+		if clearOnFocus then
+			ignoreFocusClear = true
+		end
 		if wellStroke then
 			Animator.Tween(wellStroke, Animator.Presets.Fast, { Color = Theme.Get("Accent") })
 		end
 	end))
 
 	janitor:Add(box:GetPropertyChangedSignal("Text"):Connect(function()
-		if suppressingText or locked then
+		if locked then
 			return
 		end
+		local text = box.Text
+		-- Safe under Deferred SignalBehavior: skip programmatic text updates
+		if text == lastAppliedText then
+			return
+		end
+		if ignoreFocusClear and text == "" then
+			ignoreFocusClear = false
+			lastAppliedText = ""
+			return
+		end
+		ignoreFocusClear = false
 		if isNumeric then
-			local cleaned = sanitizeNumeric(box.Text)
-			if cleaned ~= box.Text then
-				suppressingText = true
+			local cleaned = sanitizeNumeric(text)
+			if cleaned ~= text then
+				lastAppliedText = cleaned
 				box.Text = cleaned
-				suppressingText = false
+				text = cleaned
 			end
 		end
+		lastAppliedText = text
 		if not fireOnFinished then
-			local val = parseAndStore(box.Text)
-			changedSignal:Fire(val)
-			if callback then
-				Environment.SafeCall(callback, val)
+			if isNumeric then
+				local parsed = tonumber(text)
+				if parsed == nil or parsed ~= parsed or parsed == math.huge or parsed == -math.huge then
+					return
+				end
+				if parsed == currentValue then
+					return
+				end
+				currentValue = parsed
+				handle.Value = currentValue
+				changedSignal:Fire(currentValue)
+				if callback then
+					Environment.SafeCall(callback, currentValue)
+				end
+			else
+				local val = parseAndStore(text)
+				changedSignal:Fire(val)
+				if callback then
+					Environment.SafeCall(callback, val)
+				end
 			end
 		end
 	end))
 
 	janitor:Add(box.FocusLost:Connect(function(_enterPressed)
 		focused = false
+		ignoreFocusClear = false
 		if wellStroke then
 			Animator.Tween(wellStroke, Animator.Presets.Fast, { Color = Theme.Get("Rim") })
 		end
@@ -386,18 +437,18 @@ function Input.new(ctx, options)
 		if fireOnFinished then
 			local val = parseAndStore(box.Text)
 			if isNumeric then
-				suppressingText = true
-				box.Text = tostring(val)
-				suppressingText = false
+				local formatted = tostring(val)
+				lastAppliedText = formatted
+				box.Text = formatted
 			end
 			changedSignal:Fire(val)
 			if callback then
 				Environment.SafeCall(callback, val)
 			end
 		elseif isNumeric then
-			suppressingText = true
-			box.Text = tostring(currentValue)
-			suppressingText = false
+			local formatted = tostring(currentValue)
+			lastAppliedText = formatted
+			box.Text = formatted
 		end
 	end))
 
