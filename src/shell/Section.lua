@@ -1,0 +1,522 @@
+-- Obsidian Atelier: Section.lua
+-- Styled recessed-header collapsible container that hosts UI components.
+
+local Janitor = require("core/Janitor")
+local Theme = require("core/Theme")
+local Icons = require("core/Icons")
+local Animator = require("core/Animator")
+local Creator = require("core/Creator")
+local Environment = require("core/Environment")
+
+local Toggle = require("components/Toggle")
+local Slider = require("components/Slider")
+local Dropdown = require("components/Dropdown")
+local Button = require("components/Button")
+local Input = require("components/Input")
+local Keybind = require("components/Keybind")
+local Colorpicker = require("components/Colorpicker")
+local Display = require("components/Display")
+
+local Section = {}
+Section.__index = Section
+
+function Section.new(tab, opts)
+	opts = opts or {}
+	local self = setmetatable({}, Section)
+
+	self.Tab = tab
+	self.Window = tab and tab.Window or nil
+	self.Title = opts.Title or "Section"
+	self.Icon = opts.Icon
+	self.Collapsible = opts.Collapsible == true
+	self.Collapsed = self.Collapsible and (opts.Collapsed == true) or false
+	self.Column = opts.Column
+	self.Visible = true
+	self._chromeless = opts._chromeless == true
+	self._components = {}
+	self._orderCounter = 0
+	self._order = opts._order or 0
+	self._destroyed = false
+
+	self.Janitor = Janitor.new()
+
+	local root = Creator.New("Frame", {
+		Name = self._chromeless and "DirectControls" or ("Section_" .. tostring(self.Title)),
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = self._chromeless and Color3.new(0, 0, 0) or Theme.Get("Chassis"),
+		BackgroundTransparency = self._chromeless and 1 or 0,
+		BorderSizePixel = 0,
+		ClipsDescendants = false,
+		LayoutOrder = self._order,
+	})
+	self.Instance = root
+	self.Janitor:Add(root, "Destroy")
+
+	if not self._chromeless then
+		Creator.Corner(root, 6)
+		Creator.Stroke(root, "Rim", 1, 0.25)
+		Theme.Bind(root, { BackgroundColor3 = "Chassis" }, self.Janitor)
+		Creator.List(
+			root,
+			Enum.FillDirection.Vertical,
+			0,
+			Enum.HorizontalAlignment.Left,
+			Enum.VerticalAlignment.Top,
+			Enum.SortOrder.LayoutOrder
+		)
+
+		-- Recessed header bar
+		local header = Creator.New("TextButton", {
+			Name = "Header",
+			AutoButtonColor = false,
+			Text = "",
+			Active = self.Collapsible,
+			Selectable = self.Collapsible,
+			Size = UDim2.new(1, 0, 0, 32),
+			BackgroundColor3 = Theme.Get("Recessed"),
+			BorderSizePixel = 0,
+			LayoutOrder = 1,
+		})
+		header.Parent = root
+		Creator.Corner(header, 6)
+		Theme.Bind(header, { BackgroundColor3 = "Recessed" }, self.Janitor)
+
+		-- Square off bottom corners of header with a subtle bottom strip
+		local headerSquare = Creator.New("Frame", {
+			Name = "BottomCap",
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, 0),
+			Size = UDim2.new(1, 0, 0, 6),
+			BackgroundColor3 = Theme.Get("Recessed"),
+			BorderSizePixel = 0,
+			ZIndex = 1,
+			Visible = not self.Collapsed,
+		})
+		headerSquare.Parent = header
+		Theme.Bind(headerSquare, { BackgroundColor3 = "Recessed" }, self.Janitor)
+
+		local headerRule = Creator.New("Frame", {
+			Name = "Rule",
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, 0),
+			Size = UDim2.new(1, 0, 0, 1),
+			BackgroundColor3 = Theme.Get("Rim"),
+			BackgroundTransparency = 0.25,
+			BorderSizePixel = 0,
+			ZIndex = 2,
+			Visible = not self.Collapsed,
+		})
+		headerRule.Parent = header
+		Theme.Bind(headerRule, { BackgroundColor3 = "Rim" }, self.Janitor)
+
+		local headerContent = Creator.New("Frame", {
+			Name = "Content",
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			ZIndex = 3,
+		})
+		headerContent.Parent = header
+		Creator.Padding(headerContent, 0, 10, 0, 10)
+		Creator.List(
+			headerContent,
+			Enum.FillDirection.Horizontal,
+			7,
+			Enum.HorizontalAlignment.Left,
+			Enum.VerticalAlignment.Center,
+			Enum.SortOrder.LayoutOrder
+		)
+
+		local hasIcon = false
+		if self.Icon then
+			local ok, iconInst = Environment.SafeCall(function()
+				return Icons.Create(self.Icon, {
+					Size = UDim2.fromOffset(14, 14),
+					Color = Theme.Get("Accent"),
+					LayoutOrder = 1,
+					ZIndex = 4,
+				}, headerContent)
+			end)
+			if ok and iconInst then
+				hasIcon = true
+				if iconInst.Parent == nil then
+					iconInst.Parent = headerContent
+				end
+				Environment.SafeCall(function()
+					Icons.SetColor(iconInst, Theme.Get("Accent"))
+				end)
+				self.Janitor:Add(Theme.Changed:Connect(function()
+					Environment.SafeCall(function()
+						Icons.SetColor(iconInst, Theme.Get("Accent"))
+					end)
+				end), "Disconnect")
+			end
+		end
+
+		local rightReserve = self.Collapsible and 20 or 0
+		local leftReserve = hasIcon and 21 or 0
+		local titleLabel = Creator.New("TextLabel", {
+			Name = "Title",
+			Size = UDim2.new(1, -(leftReserve + rightReserve), 1, 0),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamSemibold,
+			Text = string.upper(tostring(self.Title)),
+			TextSize = 11,
+			TextColor3 = Theme.Get("TextMuted"),
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Center,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			LayoutOrder = 2,
+			ZIndex = 4,
+		})
+		titleLabel.Parent = headerContent
+		Theme.Bind(titleLabel, { TextColor3 = "TextMuted" }, self.Janitor)
+
+		local chevronHolder
+		if self.Collapsible then
+			chevronHolder = Creator.New("Frame", {
+				Name = "Chevron",
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -10, 0.5, 0),
+				Size = UDim2.fromOffset(14, 14),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Rotation = self.Collapsed and -90 or 0,
+				ZIndex = 4,
+			})
+			chevronHolder.Parent = header
+
+			local ok, chevInst = Environment.SafeCall(function()
+				return Icons.Create("chevronDown", {
+					Size = UDim2.fromOffset(14, 14),
+					Color = Theme.Get("TextDim"),
+					ZIndex = 4,
+				}, chevronHolder)
+			end)
+			if ok and chevInst then
+				if chevInst.Parent == nil then
+					chevInst.Parent = chevronHolder
+				end
+				Environment.SafeCall(function()
+					Icons.SetColor(chevInst, Theme.Get("TextDim"))
+				end)
+				self.Janitor:Add(Theme.Changed:Connect(function()
+					Environment.SafeCall(function()
+						Icons.SetColor(chevInst, Theme.Get("TextDim"))
+					end)
+				end), "Disconnect")
+			end
+
+			self.Janitor:Add(header.Activated:Connect(function()
+				self:SetCollapsed(not self.Collapsed)
+			end), "Disconnect")
+
+			self.Janitor:Add(header.MouseEnter:Connect(function()
+				Animator.Tween(titleLabel, Animator.Presets and Animator.Presets.Fast or TweenInfo.new(0.12), {
+					TextColor3 = Theme.Get("TextPrimary"),
+				})
+			end), "Disconnect")
+
+			self.Janitor:Add(header.MouseLeave:Connect(function()
+				Animator.Tween(titleLabel, Animator.Presets and Animator.Presets.Fast or TweenInfo.new(0.12), {
+					TextColor3 = Theme.Get("TextMuted"),
+				})
+			end), "Disconnect")
+		end
+
+		self._header = header
+		self._headerSquare = headerSquare
+		self._headerRule = headerRule
+		self._titleLabel = titleLabel
+		self._chevron = chevronHolder
+	end
+
+	-- Body clipping frame (allows smooth collapse/expand animation)
+	local bodyClip = Creator.New("Frame", {
+		Name = "BodyClip",
+		Size = self.Collapsed and UDim2.new(1, 0, 0, 0) or UDim2.new(1, 0, 0, 0),
+		AutomaticSize = self.Collapsed and Enum.AutomaticSize.None or Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = self.Collapsed,
+		Visible = not self.Collapsed,
+		LayoutOrder = 2,
+	})
+	bodyClip.Parent = root
+	self._bodyClip = bodyClip
+
+	local itemsFrame = Creator.New("Frame", {
+		Name = "Items",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+	})
+	itemsFrame.Parent = bodyClip
+	if not self._chromeless then
+		Creator.Padding(itemsFrame, 8, 8, 8, 8)
+	end
+	Creator.List(
+		itemsFrame,
+		Enum.FillDirection.Vertical,
+		6,
+		Enum.HorizontalAlignment.Left,
+		Enum.VerticalAlignment.Top,
+		Enum.SortOrder.LayoutOrder
+	)
+	self._itemsFrame = itemsFrame
+
+	if self.Window and self.Window.Responsive then
+		local state = self.Window.Responsive:GetState()
+		if state then
+			self:ApplyResponsive(state.Breakpoint, state)
+		end
+	end
+
+	return self
+end
+
+function Section:_makeCtx()
+	return {
+		Parent = self._itemsFrame,
+		Window = self.Window,
+		Tab = self.Tab,
+		Section = self,
+		Janitor = self.Janitor,
+	}
+end
+
+function Section:_registerComponent(handle)
+	if not handle then
+		return nil
+	end
+	self._orderCounter = self._orderCounter + 1
+	if handle.Instance and handle.Instance:IsA("GuiObject") then
+		handle.Instance.LayoutOrder = self._orderCounter
+	end
+	table.insert(self._components, handle)
+
+	-- Ensure initial responsive state is applied immediately
+	if self.Window and self.Window.Responsive and handle.ApplyResponsive then
+		local state = self.Window.Responsive:GetState()
+		if state then
+			Environment.SafeCall(function()
+				handle:ApplyResponsive(state.Breakpoint, state)
+			end)
+		end
+	end
+
+	-- Sync active count if a toggle was added already enabled
+	if handle.Type == "Toggle" and self.Window and self.Window.UpdateActiveCount then
+		self.Window:UpdateActiveCount()
+	end
+
+	return handle
+end
+
+function Section:Toggle(opts)
+	return self:_registerComponent(Toggle.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Slider(opts)
+	return self:_registerComponent(Slider.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Dropdown(opts)
+	return self:_registerComponent(Dropdown.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Button(opts)
+	return self:_registerComponent(Button.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Input(opts)
+	return self:_registerComponent(Input.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Keybind(opts)
+	return self:_registerComponent(Keybind.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Colorpicker(opts)
+	return self:_registerComponent(Colorpicker.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Paragraph(opts)
+	return self:_registerComponent(Display.Paragraph.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Label(opts)
+	return self:_registerComponent(Display.Label.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:Divider(opts)
+	return self:_registerComponent(Display.Divider.new(self:_makeCtx(), opts or {}))
+end
+
+function Section:SetTitle(str)
+	self.Title = tostring(str or "")
+	if self._titleLabel then
+		self._titleLabel.Text = string.upper(self.Title)
+	end
+end
+
+function Section:SetCollapsed(collapsed, instant)
+	if self._chromeless or not self.Collapsible then
+		return
+	end
+	collapsed = collapsed == true
+	if self.Collapsed == collapsed and not instant then
+		return
+	end
+	self.Collapsed = collapsed
+
+	Animator.Cancel(self._bodyClip)
+	if self._chevron then
+		Animator.Cancel(self._chevron)
+	end
+
+	local smoothInfo = Animator.Presets and Animator.Presets.Smooth or TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+	if collapsed then
+		if instant then
+			self._bodyClip.AutomaticSize = Enum.AutomaticSize.None
+			self._bodyClip.ClipsDescendants = true
+			self._bodyClip.Size = UDim2.new(1, 0, 0, 0)
+			self._bodyClip.Visible = false
+			if self._chevron then
+				self._chevron.Rotation = -90
+			end
+			if self._headerSquare then
+				self._headerSquare.Visible = false
+			end
+			if self._headerRule then
+				self._headerRule.Visible = false
+			end
+			return
+		end
+
+		local startH = self._itemsFrame.AbsoluteSize.Y
+		self._bodyClip.AutomaticSize = Enum.AutomaticSize.None
+		self._bodyClip.ClipsDescendants = true
+		self._bodyClip.Size = UDim2.new(1, 0, 0, startH)
+
+		if self._chevron then
+			Animator.Tween(self._chevron, smoothInfo, { Rotation = -90 })
+		end
+
+		Animator.Tween(self._bodyClip, smoothInfo, {
+			Size = UDim2.new(1, 0, 0, 0),
+		}, function()
+			if self.Collapsed and not self._destroyed and self._bodyClip then
+				self._bodyClip.Visible = false
+				if self._headerSquare then
+					self._headerSquare.Visible = false
+				end
+				if self._headerRule then
+					self._headerRule.Visible = false
+				end
+			end
+		end)
+	else
+		if self._headerSquare then
+			self._headerSquare.Visible = true
+		end
+		if self._headerRule then
+			self._headerRule.Visible = true
+		end
+		self._bodyClip.Visible = true
+
+		if instant then
+			self._bodyClip.ClipsDescendants = false
+			self._bodyClip.AutomaticSize = Enum.AutomaticSize.Y
+			self._bodyClip.Size = UDim2.new(1, 0, 0, 0)
+			if self._chevron then
+				self._chevron.Rotation = 0
+			end
+			return
+		end
+
+		local targetH = math.max(self._itemsFrame.AbsoluteSize.Y, #self._components * 42 + 16)
+		self._bodyClip.AutomaticSize = Enum.AutomaticSize.None
+		self._bodyClip.ClipsDescendants = true
+		self._bodyClip.Size = UDim2.new(1, 0, 0, 0)
+
+		if self._chevron then
+			Animator.Tween(self._chevron, smoothInfo, { Rotation = 0 })
+		end
+
+		Animator.Tween(self._bodyClip, smoothInfo, {
+			Size = UDim2.new(1, 0, 0, targetH),
+		}, function()
+			if not self.Collapsed and not self._destroyed and self._bodyClip then
+				self._bodyClip.ClipsDescendants = false
+				self._bodyClip.AutomaticSize = Enum.AutomaticSize.Y
+				self._bodyClip.Size = UDim2.new(1, 0, 0, 0)
+			end
+		end)
+	end
+end
+
+function Section:SetVisible(visible)
+	self.Visible = visible == true
+	if self.Instance then
+		self.Instance.Visible = self.Visible
+	end
+end
+
+function Section:GetEstimatedHeight()
+	if not self.Visible then
+		return 0
+	end
+	if self.Collapsed then
+		return 34
+	end
+	local absH = self._itemsFrame and self._itemsFrame.AbsoluteSize.Y or 0
+	if absH > 0 then
+		return absH + (self._chromeless and 0 or 32)
+	end
+	return (self._chromeless and 0 or 48) + (#self._components * 42)
+end
+
+function Section:GetComponents()
+	return self._components
+end
+
+function Section:ApplyResponsive(bp, state)
+	if self._destroyed then
+		return
+	end
+	if self._header then
+		self._header.Size = UDim2.new(1, 0, 0, bp == "mobile" and 38 or 32)
+	end
+	for _, comp in ipairs(self._components) do
+		if comp and comp.ApplyResponsive then
+			Environment.SafeCall(function()
+				comp:ApplyResponsive(bp, state)
+			end)
+		end
+	end
+end
+
+function Section:Destroy()
+	if self._destroyed then
+		return
+	end
+	self._destroyed = true
+
+	for _, comp in ipairs(self._components) do
+		if comp and comp.Destroy then
+			Environment.SafeCall(function()
+				comp:Destroy()
+			end)
+		end
+	end
+	table.clear(self._components)
+
+	self.Janitor:Destroy()
+	self.Instance = nil
+end
+
+return Section

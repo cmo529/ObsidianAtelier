@@ -1,0 +1,18 @@
+{
+  "name": "obsidian-atelier",
+  "version": "1.0.0",
+  "description": "Responsive tactile Roblox Luau UI library styled like anodized CNC hardware.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cmo529/ObsidianAtelier"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
