@@ -119,6 +119,8 @@ function Slider.new(ctx, options)
 	local locked = false
 	local dragging = false
 	local activeInput = nil
+	local activeChangedConn = nil
+	local activeEndedConn = nil
 	local currentBp = "desktop"
 
 	if ctx and ctx.Window and ctx.Window.Responsive and ctx.Window.Responsive.GetState then
@@ -365,10 +367,37 @@ function Slider.new(ctx, options)
 		return handle
 	end
 
-	function handle:Lock(reason)
-		locked = true
+	local function disconnectDrag()
+		if activeChangedConn then
+			activeChangedConn:Disconnect()
+			activeChangedConn = nil
+		end
+		if activeEndedConn then
+			activeEndedConn:Disconnect()
+			activeEndedConn = nil
+		end
+	end
+
+	local function stopDrag(animateThumb)
+		if not dragging and not activeChangedConn and not activeEndedConn then
+			return
+		end
 		dragging = false
 		activeInput = nil
+		disconnectDrag()
+		if animateThumb and thumb and thumb.Parent then
+			local restSize = currentBp == "mobile" and 18 or 14
+			Animator.Tween(thumb, Animator.Presets.Fast, { Size = UDim2.fromOffset(restSize, restSize) })
+		end
+	end
+
+	janitor:Add(function()
+		stopDrag(false)
+	end)
+
+	function handle:Lock(reason)
+		locked = true
+		stopDrag(false)
 		lockLabel.Text = (reason and tostring(reason) ~= "") and tostring(reason) or "Locked"
 		lockOverlay.Visible = true
 		return handle
@@ -413,12 +442,11 @@ function Slider.new(ctx, options)
 	end
 
 	function handle:Destroy()
-		dragging = false
-		activeInput = nil
+		stopDrag(false)
 		janitor:Destroy()
 	end
 
-	-- Mouse & Touch drag handlers
+	-- Mouse & Touch drag handlers (on-demand global listeners: zero idle overhead)
 	janitor:Add(trackArea.InputBegan:Connect(function(input)
 		if locked then
 			return
@@ -430,37 +458,35 @@ function Slider.new(ctx, options)
 			setFromScreenX(input.Position.X)
 			local targetSize = currentBp == "mobile" and 21 or 17
 			Animator.Tween(thumb, Animator.Presets.Fast, { Size = UDim2.fromOffset(targetSize, targetSize) })
-		end
-	end))
 
-	janitor:Add(UserInputService.InputChanged:Connect(function(input)
-		if not dragging or locked then
-			return
-		end
-		local t = input.UserInputType
-		if t == Enum.UserInputType.MouseMovement then
-			if activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1 then
-				setFromScreenX(input.Position.X)
-			end
-		elseif t == Enum.UserInputType.Touch then
-			if activeInput and input == activeInput then
-				setFromScreenX(input.Position.X)
-			end
-		end
-	end))
+			disconnectDrag()
+			activeChangedConn = UserInputService.InputChanged:Connect(function(moveInput)
+				if not dragging or locked then
+					return
+				end
+				local mt = moveInput.UserInputType
+				if mt == Enum.UserInputType.MouseMovement then
+					if activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1 then
+						setFromScreenX(moveInput.Position.X)
+					end
+				elseif mt == Enum.UserInputType.Touch then
+					if activeInput and moveInput == activeInput then
+						setFromScreenX(moveInput.Position.X)
+					end
+				end
+			end)
 
-	janitor:Add(UserInputService.InputEnded:Connect(function(input)
-		if not dragging then
-			return
-		end
-		local isMouseEnd = input.UserInputType == Enum.UserInputType.MouseButton1
-			and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
-		local isTouchEnd = input == activeInput
-		if isMouseEnd or isTouchEnd then
-			dragging = false
-			activeInput = nil
-			local restSize = currentBp == "mobile" and 18 or 14
-			Animator.Tween(thumb, Animator.Presets.Fast, { Size = UDim2.fromOffset(restSize, restSize) })
+			activeEndedConn = UserInputService.InputEnded:Connect(function(endInput)
+				if not dragging then
+					return
+				end
+				local isMouseEnd = endInput.UserInputType == Enum.UserInputType.MouseButton1
+					and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
+				local isTouchEnd = endInput == activeInput
+				if isMouseEnd or isTouchEnd then
+					stopDrag(true)
+				end
+			end)
 		end
 	end))
 

@@ -204,7 +204,11 @@ Call `Obsidian.Icons.List()` to inspect every registered icon name.
 
 - **Zero Blur Shaders:** Uses pure native Roblox GUI primitives (`Frame`, `UIGradient`, `UICorner`, `UIStroke`)—no `BlurEffect` or heavy post-processing passes.
 - **Zero External HTTP:** Built-in icons, color picker gradients, and toast styling require zero external image downloads or web requests at runtime.
-- **Throttled Telemetry:** The header FPS · ping · active count readout updates every `0.5s` via an accumulator and **pauses automatically** when the window is hidden or minimized.
-- **Cancellable Tweens:** Rapidly hovering, toggling, or resizing cancels any conflicting in-flight tween on the same instance before starting the next.
+- **Zero Idle Input Overhead:** `Slider`, `Colorpicker`, and `Responsive` drag/resize handlers connect global `UserInputService.InputChanged` / `InputEnded` listeners **only while actively dragging**, disconnecting them immediately on release, lock, close, or destroy.
+- **Lifecycle-Gated Telemetry:** The header FPS · ping · active count readout updates every `0.5s` via an accumulator and **disconnects `RenderStepped` completely** when the window is hidden, minimized, or telemetry is disabled.
+- **Centralized Weak-Keyed Theme Registry:** `Theme.Bind` stores property bindings in a single weak-keyed table (`__mode = "k"`) instead of creating per-instance `Theme.Changed` + `Destroying` `RBXScriptConnection`s, and ephemeral search result rows use static resolved colors.
+- **Allocation-Light Signal & Animator:** `Signal:Fire` uses an allocation-free fast path for zero or single listeners; `Animator` caches `TweenService` and avoids per-tween closure allocations in `pcall`.
+- **Breakpoint Short-Circuiting:** `Window:ApplyResponsive` skips full navigation/component broadcasts when the breakpoint hasn't changed, and `Tab:_reflowColumns` skips redundant section re-parenting when column count is unchanged.
+- **Lazy Dropdown Rows:** `Dropdown` constructs option row instances on first `:Open()` (and defers rebuilds when closed during `:SetValues()`), dramatically reducing startup time and instance count on large hubs.
 - **Strict Cleanup (`Janitor`):** Every window, tab, section, and component owns a `Janitor` that disconnects `RBXScriptConnection`s, destroys child instances, and clears registry entries on `:Destroy()` or script re-execution.
 - **Safe Callbacks:** User callbacks execute through `SafeCall` (`pcall`) so runtime errors are logged cleanly without wedging UI state.

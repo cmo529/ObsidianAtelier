@@ -26,6 +26,7 @@ function Tab.new(window, opts)
 	self._sectionCounter = 0
 	self._implicitSection = nil
 	self._columns = 2
+	self._reflowInitialized = false
 	self._destroyed = false
 
 	self.Janitor = Janitor.new()
@@ -152,6 +153,10 @@ end
 
 function Tab:_reflowColumns(columns)
 	columns = (columns == 2) and 2 or 1
+	if self._reflowInitialized and self._columns == columns then
+		return
+	end
+	self._reflowInitialized = true
 	self._columns = columns
 
 	if columns == 2 then

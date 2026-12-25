@@ -146,6 +146,7 @@ function Window.new(lib, opts)
 	self._selectedTab = nil
 	self._destroyed = false
 	self._currentBreakpoint = "desktop"
+	self._lastBreakpoint = nil
 
 	-- Responsive controller
 	self.Responsive = Responsive.new(self.Janitor)
@@ -274,10 +275,13 @@ function Window.new(lib, opts)
 
 	-- Initial responsive pass
 	local startEval = self.Responsive:Evaluate(initW, initH)
-	self:ApplyResponsive(startEval)
+	self:ApplyResponsive(startEval, true)
 
-	-- Start throttled telemetry loop (automatically pauses when hidden/minimized)
-	self:_startTelemetryLoop()
+	-- Register single telemetry cleanup hook and sync loop with window visibility
+	self.Janitor:Add(function()
+		self:_stopTelemetryLoop()
+	end)
+	self:_syncTelemetryLoop()
 
 	return self
 end
@@ -982,7 +986,7 @@ function Window:_refreshSearchResults(query)
 		})
 		row.Parent = container
 		Creator.Corner(row, 6)
-		local rowStroke = Creator.Stroke(row, "Rim", 1, 0.25)
+		local rowStroke = Creator.Stroke(row, Theme.Get("Rim"), 1, 0.25)
 
 		local textCol = Creator.New("Frame", {
 			Position = UDim2.fromOffset(10, 0),
@@ -1042,7 +1046,7 @@ function Window:_refreshSearchResults(query)
 			})
 			chip.Parent = row
 			Creator.Corner(chip, 4)
-			Creator.Stroke(chip, "Rim", 1, 0.2)
+			Creator.Stroke(chip, Theme.Get("Rim"), 1, 0.2)
 			Creator.Padding(chip, 0, 8, 0, 8)
 
 			local chipLbl = Creator.New("TextLabel", {
@@ -1318,7 +1322,19 @@ function Window:_onWindowResized(newW, newH)
 	self._inResponsiveUpdate = false
 end
 
-function Window:_startTelemetryLoop()
+function Window:_stopTelemetryLoop()
+	if self._telemetryConn then
+		self._telemetryConn:Disconnect()
+		self._telemetryConn = nil
+	end
+end
+
+function Window:_syncTelemetryLoop()
+	local shouldRun = not self._destroyed and self._visible and not self._minimized and self._telemetryEnabled
+	if not shouldRun then
+		self:_stopTelemetryLoop()
+		return
+	end
 	if self._telemetryConn then
 		return
 	end
@@ -1331,13 +1347,8 @@ function Window:_startTelemetryLoop()
 	local elapsed = 0
 
 	self._telemetryConn = signal:Connect(function(dt)
-		-- Pause telemetry computation when hidden or minimized!
-		if self._destroyed or not self._visible or self._minimized then
-			frames = 0
-			elapsed = 0
-			return
-		end
-		if not self._telemetryEnabled then
+		if self._destroyed or not self._visible or self._minimized or not self._telemetryEnabled then
+			self:_stopTelemetryLoop()
 			return
 		end
 		frames = frames + 1
@@ -1349,8 +1360,6 @@ function Window:_startTelemetryLoop()
 			self:_renderTelemetry(fps, readPingMs())
 		end
 	end)
-
-	self.Janitor:Add(self._telemetryConn, "Disconnect")
 end
 
 function Window:_renderTelemetry(fps, pingMs)
@@ -1882,6 +1891,7 @@ function Window:Minimize(minimized)
 			self:UpdateActiveCount()
 		end
 	end
+	self:_syncTelemetryLoop()
 end
 
 function Window:SetVisible(visible)
@@ -1908,6 +1918,7 @@ function Window:SetVisible(visible)
 			self._minimizedPill.Visible = false
 		end
 	end
+	self:_syncTelemetryLoop()
 end
 
 function Window:Toggle()
@@ -2005,7 +2016,7 @@ function Window:UpdateActiveCount()
 	return count
 end
 
-function Window:ApplyResponsive(state)
+function Window:ApplyResponsive(state, force)
 	if self._destroyed then
 		return
 	end
@@ -2022,13 +2033,41 @@ function Window:ApplyResponsive(state)
 	end
 
 	local bp = state.Breakpoint or "desktop"
+	local bpChanged = (force == true) or (self._lastBreakpoint ~= bp)
 	self._currentBreakpoint = bp
+	self._lastBreakpoint = bp
+
+	-- Always update lightweight width-dependent chrome
+	if self._telemetryPill then
+		if not self._telemetryEnabled then
+			self._telemetryPill.Visible = false
+		elseif bp == "mobile" then
+			self._telemetryPill.Visible = (state.Width >= 340)
+			if bpChanged then
+				self._telemetryLabel.Text = string.format("%d ON", self._activeCount)
+			end
+		elseif bp == "compact" then
+			self._telemetryPill.Visible = (state.Width >= 430)
+		else
+			self._telemetryPill.Visible = true
+		end
+	end
+
+	if bp == "mobile" and not bpChanged then
+		self:_layoutMobileTabWidths()
+	end
+
+	-- Short-circuit full navigation & component broadcast when breakpoint is unchanged
+	if not bpChanged then
+		return
+	end
+
 	self:_hideTooltip()
 
 	local headerH = bp == "mobile" and 46 or 42
 	self._header.Size = UDim2.new(1, 0, 0, headerH)
 
-	-- Adapt header button touch targets & telemetry pill visibility
+	-- Adapt header button touch targets
 	local btnSize = bp == "mobile" and 34 or 28
 	self._searchBtn.Size = UDim2.fromOffset(btnSize, btnSize)
 	self._minBtn.Size = UDim2.fromOffset(btnSize, btnSize)
@@ -2036,19 +2075,6 @@ function Window:ApplyResponsive(state)
 
 	if self._subtitleLabel then
 		self._subtitleLabel.Visible = (bp == "desktop")
-	end
-
-	if self._telemetryPill then
-		if not self._telemetryEnabled then
-			self._telemetryPill.Visible = false
-		elseif bp == "mobile" then
-			self._telemetryPill.Visible = (state.Width >= 340)
-			self._telemetryLabel.Text = string.format("%d ON", self._activeCount)
-		elseif bp == "compact" then
-			self._telemetryPill.Visible = (state.Width >= 430)
-		else
-			self._telemetryPill.Visible = true
-		end
 	end
 
 	local reserveRight = bp == "mobile" and 165 or (bp == "compact" and 195 or 260)

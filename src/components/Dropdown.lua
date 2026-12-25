@@ -122,6 +122,8 @@ function Dropdown.new(ctx, options)
 	local searchQuery = ""
 	local currentBp = "desktop"
 	local optionRows = {}
+	local rowsDirty = true
+	local lastBuiltRowHeight = nil
 
 	if ctx and ctx.Window and ctx.Window.Responsive and ctx.Window.Responsive.GetState then
 		local rState = ctx.Window.Responsive:GetState()
@@ -463,6 +465,8 @@ function Dropdown.new(ctx, options)
 		optionRows = {}
 
 		local rowH = getRowHeight()
+		lastBuiltRowHeight = rowH
+		rowsDirty = false
 		searchWell.Visible = showSearchBar()
 
 		for i = 1, #valuesList do
@@ -563,12 +567,17 @@ function Dropdown.new(ctx, options)
 	end
 
 	janitor:Add(Theme.Changed:Connect(function()
-		refreshTrayVisuals()
+		if not rowsDirty then
+			refreshTrayVisuals()
+		end
 	end))
 
 	function handle:Open()
 		if locked or isOpen then
 			return handle
+		end
+		if rowsDirty then
+			rebuildOptions()
 		end
 		isOpen = true
 		tray.Visible = true
@@ -653,7 +662,17 @@ function Dropdown.new(ctx, options)
 				valuesList[i] = newValues[i]
 			end
 		end
-		rebuildOptions()
+		if isOpen then
+			rebuildOptions()
+		else
+			if #optionRows > 0 then
+				for i = 1, #optionRows do
+					optionRows[i].Row:Destroy()
+				end
+				optionRows = {}
+			end
+			rowsDirty = true
+		end
 		return handle
 	end
 
@@ -723,7 +742,20 @@ function Dropdown.new(ctx, options)
 			triggerWell.Size = UDim2.new(1, 0, 0, 32)
 			searchWell.Size = UDim2.new(1, 0, 0, 28)
 		end
-		refreshTrayVisuals()
+		if #optionRows > 0 then
+			local nextRowH = getRowHeight()
+			if lastBuiltRowHeight ~= nextRowH then
+				if isOpen then
+					lastBuiltRowHeight = nextRowH
+					for i = 1, #optionRows do
+						optionRows[i].Row.Size = UDim2.new(1, 0, 0, nextRowH)
+					end
+					refreshTrayVisuals()
+				else
+					rowsDirty = true
+				end
+			end
+		end
 		return handle
 	end
 
@@ -748,12 +780,12 @@ function Dropdown.new(ctx, options)
 		refreshTrayVisuals()
 	end))
 
-	-- Apply initial values & default
+	-- Apply initial values & default (option rows are built lazily on first Open)
 	local initialVal = options.Default
 	if initialVal == nil then
 		initialVal = options.Value
 	end
-	rebuildOptions()
+	searchWell.Visible = showSearchBar()
 	if initialVal ~= nil then
 		handle:Set(initialVal, true)
 	else

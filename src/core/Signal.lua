@@ -94,17 +94,42 @@ function Signal:Fire(...)
 		return
 	end
 
+	local list = self._connections
+	local waiters = self._waiters
+	local connCount = #list
+	local waiterCount = #waiters
+	if connCount == 0 and waiterCount == 0 then
+		return
+	end
+
+	-- Allocation-free fast path for the common single-listener case
+	if connCount == 1 and waiterCount == 0 then
+		local conn = list[1]
+		if conn and conn.Connected then
+			local fn = conn._callback
+			if conn._once then
+				conn:Disconnect()
+			end
+			if type(fn) == "function" then
+				local ok, err = pcall(fn, ...)
+				if not ok then
+					_warnError(err)
+				end
+			end
+		end
+		return
+	end
+
 	local argCount = select("#", ...)
 	local args = { ... }
 
 	-- Snapshot connections so re-entrant Connect/Disconnect calls stay safe
 	local snapshot = {}
-	local list = self._connections
-	for i = 1, #list do
+	for i = 1, connCount do
 		snapshot[i] = list[i]
 	end
 
-	for i = 1, #snapshot do
+	for i = 1, connCount do
 		local conn = snapshot[i]
 		if conn.Connected then
 			local fn = conn._callback
@@ -121,10 +146,9 @@ function Signal:Fire(...)
 	end
 
 	-- Resume waiting coroutines
-	local waiters = self._waiters
-	if #waiters > 0 then
+	if waiterCount > 0 then
 		self._waiters = {}
-		for i = 1, #waiters do
+		for i = 1, waiterCount do
 			_resumeThread(waiters[i], args, argCount)
 		end
 	end

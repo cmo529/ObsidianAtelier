@@ -164,6 +164,13 @@ end
 Theme.ActiveName = "Obsidian"
 Theme.Changed = Signal.new()
 
+-- Centralized weak-keyed binding registry (zero RBXScriptConnections per bind)
+local _bindings = setmetatable({}, { __mode = "k" })
+
+local function _setProp(inst, prop, value)
+	inst[prop] = value
+end
+
 local function _applyBindings(inst, propMap)
 	if inst == nil or type(propMap) ~= "table" then
 		return
@@ -186,10 +193,14 @@ local function _applyBindings(inst, propMap)
 			color = target
 		end
 		if color ~= nil then
-			pcall(function()
-				inst[prop] = color
-			end)
+			pcall(_setProp, inst, prop, color)
 		end
+	end
+end
+
+local function _applyAllBindings()
+	for inst, propMap in pairs(_bindings) do
+		_applyBindings(inst, propMap)
 	end
 end
 
@@ -208,27 +219,47 @@ function Theme.Bind(inst, propMap, janitor)
 	if inst == nil or type(propMap) ~= "table" then
 		return nil
 	end
-	_applyBindings(inst, propMap)
+	local entry = _bindings[inst]
+	if not entry then
+		entry = {}
+		_bindings[inst] = entry
+	end
+	local ownedKeys = {}
+	for prop, target in pairs(propMap) do
+		entry[prop] = target
+		ownedKeys[prop] = target
+	end
+	_applyBindings(inst, ownedKeys)
 
-	local conn = Theme.Changed:Connect(function()
-		_applyBindings(inst, propMap)
-	end)
-
-	-- Auto-disconnect when the bound Instance is destroyed
-	pcall(function()
-		local destroyConn
-		destroyConn = inst.Destroying:Connect(function()
-			conn:Disconnect()
-			if destroyConn then
-				destroyConn:Disconnect()
+	local handle
+	local function disconnect()
+		if not handle or not handle.Connected then
+			return
+		end
+		handle.Connected = false
+		local currentEntry = _bindings[inst]
+		if currentEntry then
+			for prop, target in pairs(ownedKeys) do
+				if currentEntry[prop] == target then
+					currentEntry[prop] = nil
+				end
 			end
-		end)
-	end)
+			if next(currentEntry) == nil then
+				_bindings[inst] = nil
+			end
+		end
+	end
+
+	handle = {
+		Connected = true,
+		Disconnect = disconnect,
+		Destroy = disconnect,
+	}
 
 	if janitor and type(janitor.Add) == "function" then
-		janitor:Add(conn, "Disconnect")
+		janitor:Add(handle, "Disconnect")
 	end
-	return conn
+	return handle
 end
 
 function Theme.SetTheme(nameOrTable)
@@ -244,6 +275,7 @@ function Theme.SetTheme(nameOrTable)
 			Theme.Current[k] = v
 		end
 		Theme.ActiveName = nameOrTable
+		_applyAllBindings()
 		Theme.Changed:Fire(Theme.Current, Theme.ActiveName)
 		return true
 	elseif type(nameOrTable) == "table" then
@@ -252,6 +284,7 @@ function Theme.SetTheme(nameOrTable)
 			Theme.Current[k] = v
 		end
 		Theme.ActiveName = "Custom"
+		_applyAllBindings()
 		Theme.Changed:Fire(Theme.Current, Theme.ActiveName)
 		return true
 	end
@@ -275,6 +308,7 @@ function Theme.SetAccent(color3OrHex)
 	else
 		Theme.Current.AccentContrast = Color3.fromRGB(242, 246, 252)
 	end
+	_applyAllBindings()
 	Theme.Changed:Fire(Theme.Current, Theme.ActiveName)
 	return true
 end
@@ -292,6 +326,7 @@ function Theme.Override(partialTable)
 		end
 	end
 	if changed then
+		_applyAllBindings()
 		Theme.Changed:Fire(Theme.Current, Theme.ActiveName)
 	end
 	return changed

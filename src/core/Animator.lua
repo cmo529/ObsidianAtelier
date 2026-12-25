@@ -23,6 +23,30 @@ Animator.Presets = {
 
 -- Weak keys prevent memory leaks when instances are destroyed
 local _active = setmetatable({}, { __mode = "k" })
+local _tweenService = nil
+
+local function _getTweenService()
+	if not _tweenService then
+		_tweenService = Environment.GetService("TweenService")
+	end
+	return _tweenService
+end
+
+local function _setProp(inst, prop, val)
+	inst[prop] = val
+end
+
+local function _cancelTween(tween)
+	tween:Cancel()
+end
+
+local function _createTween(ts, inst, info, props)
+	return ts:Create(inst, info, props)
+end
+
+local function _playTween(tween)
+	tween:Play()
+end
 
 local function _resolveInfo(presetOrInfo)
 	if presetOrInfo == nil then
@@ -39,9 +63,7 @@ end
 
 local function _applyDirect(inst, props)
 	for prop, val in pairs(props) do
-		pcall(function()
-			inst[prop] = val
-		end)
+		pcall(_setProp, inst, prop, val)
 	end
 end
 
@@ -57,9 +79,7 @@ function Animator.Cancel(inst, propName)
 		local tween = map[propName]
 		if tween then
 			map[propName] = nil
-			pcall(function()
-				tween:Cancel()
-			end)
+			pcall(_cancelTween, tween)
 		end
 		if next(map) == nil then
 			_active[inst] = nil
@@ -72,9 +92,7 @@ function Animator.Cancel(inst, propName)
 		map[prop] = nil
 		if tween and not seen[tween] then
 			seen[tween] = true
-			pcall(function()
-				tween:Cancel()
-			end)
+			pcall(_cancelTween, tween)
 		end
 	end
 	_active[inst] = nil
@@ -101,13 +119,11 @@ function Animator.Tween(inst, presetOrInfo, props, callback)
 		local existing = map[prop]
 		if existing and not toCancel[existing] then
 			toCancel[existing] = true
-			pcall(function()
-				existing:Cancel()
-			end)
+			pcall(_cancelTween, existing)
 		end
 	end
 
-	local tweenService = Environment.GetService("TweenService")
+	local tweenService = _getTweenService()
 	if not tweenService then
 		_applyDirect(inst, props)
 		if type(callback) == "function" then
@@ -116,9 +132,7 @@ function Animator.Tween(inst, presetOrInfo, props, callback)
 		return nil
 	end
 
-	local okCreate, tween = pcall(function()
-		return tweenService:Create(inst, info, props)
-	end)
+	local okCreate, tween = pcall(_createTween, tweenService, inst, info, props)
 
 	if not okCreate or tween == nil then
 		_applyDirect(inst, props)
@@ -154,9 +168,7 @@ function Animator.Tween(inst, presetOrInfo, props, callback)
 		end
 	end)
 
-	local okPlay = pcall(function()
-		tween:Play()
-	end)
+	local okPlay = pcall(_playTween, tween)
 	if not okPlay then
 		if completedConn then
 			completedConn:Disconnect()

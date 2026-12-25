@@ -116,6 +116,8 @@ function Colorpicker.new(ctx, options)
 	local locked = false
 	local dragMode = nil -- "sv" | "hue" | nil
 	local activeInput = nil
+	local activeChangedConn = nil
+	local activeEndedConn = nil
 	local suppressingHex = false
 	local currentBp = "desktop"
 
@@ -513,13 +515,31 @@ function Colorpicker.new(ctx, options)
 		return handle
 	end
 
+	local function disconnectDrag()
+		if activeChangedConn then
+			activeChangedConn:Disconnect()
+			activeChangedConn = nil
+		end
+		if activeEndedConn then
+			activeEndedConn:Disconnect()
+			activeEndedConn = nil
+		end
+	end
+
+	local function stopDrag()
+		dragMode = nil
+		activeInput = nil
+		disconnectDrag()
+	end
+
+	janitor:Add(stopDrag)
+
 	function handle:Close()
 		if not isOpen then
 			return handle
 		end
 		isOpen = false
-		dragMode = nil
-		activeInput = nil
+		stopDrag()
 		if swatchStroke then
 			Animator.Tween(swatchStroke, Animator.Presets.Fast, { Color = Theme.Get("Rim") })
 		end
@@ -570,6 +590,7 @@ function Colorpicker.new(ctx, options)
 
 	function handle:Lock(reason)
 		locked = true
+		stopDrag()
 		handle:Close()
 		lockLabel.Text = (reason and tostring(reason) ~= "") and tostring(reason) or "Locked"
 		lockOverlay.Visible = true
@@ -618,8 +639,7 @@ function Colorpicker.new(ctx, options)
 	end
 
 	function handle:Destroy()
-		dragMode = nil
-		activeInput = nil
+		stopDrag()
 		janitor:Destroy()
 	end
 
@@ -648,16 +668,53 @@ function Colorpicker.new(ctx, options)
 		end
 	end))
 
-	-- Mouse & Touch dragging for SV pad and Hue bar
+	-- Mouse & Touch dragging for SV pad and Hue bar (on-demand global listeners)
+	local function startDrag(mode, input)
+		dragMode = mode
+		activeInput = input
+		if mode == "sv" then
+			updateFromSV(input.Position)
+		else
+			updateFromHue(input.Position)
+		end
+
+		disconnectDrag()
+		activeChangedConn = UserInputService.InputChanged:Connect(function(moveInput)
+			if not dragMode or locked then
+				return
+			end
+			local matchesMouse = moveInput.UserInputType == Enum.UserInputType.MouseMovement
+				and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
+			local matchesTouch = moveInput.UserInputType == Enum.UserInputType.Touch and moveInput == activeInput
+			if matchesMouse or matchesTouch then
+				if dragMode == "sv" then
+					updateFromSV(moveInput.Position)
+				elseif dragMode == "hue" then
+					updateFromHue(moveInput.Position)
+				end
+			end
+		end)
+
+		activeEndedConn = UserInputService.InputEnded:Connect(function(endInput)
+			if not dragMode then
+				return
+			end
+			local isMouseEnd = endInput.UserInputType == Enum.UserInputType.MouseButton1
+				and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
+			local isTouchEnd = endInput == activeInput
+			if isMouseEnd or isTouchEnd then
+				stopDrag()
+			end
+		end)
+	end
+
 	janitor:Add(svPad.InputBegan:Connect(function(input)
 		if locked then
 			return
 		end
 		local t = input.UserInputType
 		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
-			dragMode = "sv"
-			activeInput = input
-			updateFromSV(input.Position)
+			startDrag("sv", input)
 		end
 	end))
 
@@ -667,38 +724,7 @@ function Colorpicker.new(ctx, options)
 		end
 		local t = input.UserInputType
 		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
-			dragMode = "hue"
-			activeInput = input
-			updateFromHue(input.Position)
-		end
-	end))
-
-	janitor:Add(UserInputService.InputChanged:Connect(function(input)
-		if not dragMode or locked then
-			return
-		end
-		local matchesMouse = input.UserInputType == Enum.UserInputType.MouseMovement
-			and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
-		local matchesTouch = input.UserInputType == Enum.UserInputType.Touch and input == activeInput
-		if matchesMouse or matchesTouch then
-			if dragMode == "sv" then
-				updateFromSV(input.Position)
-			elseif dragMode == "hue" then
-				updateFromHue(input.Position)
-			end
-		end
-	end))
-
-	janitor:Add(UserInputService.InputEnded:Connect(function(input)
-		if not dragMode then
-			return
-		end
-		local isMouseEnd = input.UserInputType == Enum.UserInputType.MouseButton1
-			and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1
-		local isTouchEnd = input == activeInput
-		if isMouseEnd or isTouchEnd then
-			dragMode = nil
-			activeInput = nil
+			startDrag("hue", input)
 		end
 	end))
 

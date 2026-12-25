@@ -251,6 +251,19 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 	local activeInput = nil
 	local dragStart = nil
 	local startPos = nil
+	local activeChangedConn = nil
+	local activeEndedConn = nil
+
+	local function disconnectActive()
+		if activeChangedConn then
+			activeChangedConn:Disconnect()
+			activeChangedConn = nil
+		end
+		if activeEndedConn then
+			activeEndedConn:Disconnect()
+			activeEndedConn = nil
+		end
+	end
 
 	local function finishDrag()
 		if not dragging then
@@ -258,6 +271,7 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 		end
 		dragging = false
 		activeInput = nil
+		disconnectActive()
 		if type(onDragEnd) == "function" then
 			pcall(onDragEnd, target.Position)
 		end
@@ -271,34 +285,32 @@ function Responsive:MakeDraggable(handle, target, externalJanitor, onDragEnd)
 		activeInput = input
 		dragStart = input.Position
 		startPos = target.Position
-	end)
-
-	local changedConn = uis.InputChanged:Connect(function(input)
-		if not dragging or not _isMoveInput(input) then
-			return
-		end
-		if activeInput and activeInput.UserInputType == Enum.UserInputType.Touch and input ~= activeInput then
-			return
-		end
-		local delta = input.Position - dragStart
-		local vp = _getViewportSize()
-		local baseX = startPos.X.Scale * vp.X + startPos.X.Offset + delta.X
-		local baseY = startPos.Y.Scale * vp.Y + startPos.Y.Offset + delta.Y
-		target.Position = self:ClampPosition(UDim2.fromOffset(baseX, baseY), target.AbsoluteSize, target.AnchorPoint)
-	end)
-
-	local endedConn = uis.InputEnded:Connect(function(input)
-		if not dragging then
-			return
-		end
-		if input == activeInput or (input.UserInputType == Enum.UserInputType.MouseButton1 and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1) then
-			finishDrag()
-		end
+		disconnectActive()
+		activeChangedConn = uis.InputChanged:Connect(function(moveInput)
+			if not dragging or not _isMoveInput(moveInput) then
+				return
+			end
+			if activeInput and activeInput.UserInputType == Enum.UserInputType.Touch and moveInput ~= activeInput then
+				return
+			end
+			local delta = moveInput.Position - dragStart
+			local vp = _getViewportSize()
+			local baseX = startPos.X.Scale * vp.X + startPos.X.Offset + delta.X
+			local baseY = startPos.Y.Scale * vp.Y + startPos.Y.Offset + delta.Y
+			target.Position = self:ClampPosition(UDim2.fromOffset(baseX, baseY), target.AbsoluteSize, target.AnchorPoint)
+		end)
+		activeEndedConn = uis.InputEnded:Connect(function(endInput)
+			if not dragging then
+				return
+			end
+			if endInput == activeInput or (endInput.UserInputType == Enum.UserInputType.MouseButton1 and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1) then
+				finishDrag()
+			end
+		end)
 	end)
 
 	localJanitor:Add(beganConn, "Disconnect")
-	localJanitor:Add(changedConn, "Disconnect")
-	localJanitor:Add(endedConn, "Disconnect")
+	localJanitor:Add(disconnectActive)
 	self._janitor:Add(localJanitor, "Destroy")
 
 	if externalJanitor and type(externalJanitor.Add) == "function" then
@@ -320,6 +332,19 @@ function Responsive:MakeResizable(grip, target, minSize, maxSize, onResize, exte
 	local startPointer = nil
 	local startAbsSize = nil
 	local startTopLeft = nil
+	local activeChangedConn = nil
+	local activeEndedConn = nil
+
+	local function disconnectActive()
+		if activeChangedConn then
+			activeChangedConn:Disconnect()
+			activeChangedConn = nil
+		end
+		if activeEndedConn then
+			activeEndedConn:Disconnect()
+			activeEndedConn = nil
+		end
+	end
 
 	local minV = _toVector2Size(minSize, Vector2.new(280, 220))
 	local maxV = _toVector2Size(maxSize, Vector2.new(1200, 900))
@@ -333,47 +358,46 @@ function Responsive:MakeResizable(grip, target, minSize, maxSize, onResize, exte
 		startPointer = input.Position
 		startAbsSize = target.AbsoluteSize
 		startTopLeft = target.AbsolutePosition
-	end)
+		disconnectActive()
+		activeChangedConn = uis.InputChanged:Connect(function(moveInput)
+			if not resizing or not _isMoveInput(moveInput) then
+				return
+			end
+			if activeInput and activeInput.UserInputType == Enum.UserInputType.Touch and moveInput ~= activeInput then
+				return
+			end
+			local vp = _getViewportSize()
+			local delta = moveInput.Position - startPointer
 
-	local changedConn = uis.InputChanged:Connect(function(input)
-		if not resizing or not _isMoveInput(input) then
-			return
-		end
-		if activeInput and activeInput.UserInputType == Enum.UserInputType.Touch and input ~= activeInput then
-			return
-		end
-		local vp = _getViewportSize()
-		local delta = input.Position - startPointer
+			local maxAvailW = math.max(minV.X, vp.X - math.max(0, startTopLeft.X))
+			local maxAvailH = math.max(minV.Y, vp.Y - math.max(0, startTopLeft.Y))
+			local effMaxW = math.min(maxV.X, maxAvailW, vp.X)
+			local effMaxH = math.min(maxV.Y, maxAvailH, vp.Y)
+			local effMinW = math.min(minV.X, effMaxW)
+			local effMinH = math.min(minV.Y, effMaxH)
 
-		local maxAvailW = math.max(minV.X, vp.X - math.max(0, startTopLeft.X))
-		local maxAvailH = math.max(minV.Y, vp.Y - math.max(0, startTopLeft.Y))
-		local effMaxW = math.min(maxV.X, maxAvailW, vp.X)
-		local effMaxH = math.min(maxV.Y, maxAvailH, vp.Y)
-		local effMinW = math.min(minV.X, effMaxW)
-		local effMinH = math.min(minV.Y, effMaxH)
+			local newW = math.round(math.clamp(startAbsSize.X + delta.X, effMinW, effMaxW))
+			local newH = math.round(math.clamp(startAbsSize.Y + delta.Y, effMinH, effMaxH))
 
-		local newW = math.round(math.clamp(startAbsSize.X + delta.X, effMinW, effMaxW))
-		local newH = math.round(math.clamp(startAbsSize.Y + delta.Y, effMinH, effMaxH))
-
-		target.Size = UDim2.fromOffset(newW, newH)
-		if type(onResize) == "function" then
-			pcall(onResize, newW, newH)
-		end
-	end)
-
-	local endedConn = uis.InputEnded:Connect(function(input)
-		if not resizing then
-			return
-		end
-		if input == activeInput or (input.UserInputType == Enum.UserInputType.MouseButton1 and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1) then
-			resizing = false
-			activeInput = nil
-		end
+			target.Size = UDim2.fromOffset(newW, newH)
+			if type(onResize) == "function" then
+				pcall(onResize, newW, newH)
+			end
+		end)
+		activeEndedConn = uis.InputEnded:Connect(function(endInput)
+			if not resizing then
+				return
+			end
+			if endInput == activeInput or (endInput.UserInputType == Enum.UserInputType.MouseButton1 and activeInput and activeInput.UserInputType == Enum.UserInputType.MouseButton1) then
+				resizing = false
+				activeInput = nil
+				disconnectActive()
+			end
+		end)
 	end)
 
 	localJanitor:Add(beganConn, "Disconnect")
-	localJanitor:Add(changedConn, "Disconnect")
-	localJanitor:Add(endedConn, "Disconnect")
+	localJanitor:Add(disconnectActive)
 	self._janitor:Add(localJanitor, "Destroy")
 
 	if externalJanitor and type(externalJanitor.Add) == "function" then
