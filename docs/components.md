@@ -119,14 +119,14 @@ Recessed selector button with a smooth expandable option tray. Supports single-s
 | --- | --- | --- | --- |
 | `Title` | `string` | — | Control label. |
 | `Desc` | `string?` | `nil` | Optional description. |
-| `Values` | `{ any }` | `{}` | List of selectable options. |
+| `Values` | `{ any }` | `{}` | List of selectable options. Accepts plain values (`string`, `Instance`, etc.) or `{ Label = string, Value = any }` entries. Duplicate display names are tracked by row index so only the clicked row is selected. |
 | `Default` / `Value` | `any` | `nil` / `{}` | Initial value (single value, or array for `Multi = true`). |
 | `Multi` | `boolean?` | `false` | Enables multi-selection; `:Get()` returns an array of selected values. |
 | `Searchable` | `boolean?` | auto (`#Values >= 6`) | Shows an inline search `TextBox` inside the tray. |
 | `Placeholder` | `string?` | `"Select..."` | Text displayed when nothing is selected. |
 | `AllowNone` | `boolean?` | `true` | Allows clearing the current selection. |
 | `Flag` | `string?` | `nil` | Flag key for `Obsidian.Flags` and `ConfigManager`. |
-| `Callback` | `(value: any) -> ()?` | `nil` | Fired on selection change. |
+| `Callback` | `(value: any, index?: number \| { number }) -> ()?` | `nil` | Fired on selection change. Receives the selected row index (or index array for `Multi`) as an optional 2nd argument. |
 | `Locked` | `boolean?` | `false` | Starts locked if `true`. |
 | `LockReason` | `string?` | `nil` | Optional lock reason text. |
 
@@ -134,7 +134,9 @@ Recessed selector button with a smooth expandable option tray. Supports single-s
 
 | Method | Description |
 | --- | --- |
-| `:SetValues(tbl)` | Replaces the available options list and updates tray rows. |
+| `:GetIndex()` | Returns the selected row index (`number?`), or an ordered array of indices when `Multi = true`. |
+| `:SetIndex(idxOrArray, silent?)` | Selects by exact 1-based row index (useful when multiple options share identical names). |
+| `:SetValues(tbl)` | Replaces the available options list and updates tray rows (reconciling duplicate selections cleanly). |
 | `:Refresh(tbl)` | Alias for `:SetValues(tbl)`. |
 | `:Open()` | Expands the option tray. |
 | `:Close()` | Collapses the option tray. |

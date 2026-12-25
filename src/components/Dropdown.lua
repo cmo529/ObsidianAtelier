@@ -114,9 +114,40 @@ function Dropdown.new(ctx, options)
 		end
 	end
 
+	local function isStructuredOption(opt)
+		return type(opt) == "table" and opt.Label ~= nil and opt.Value ~= nil
+	end
+
+	local function getOptionLabel(opt)
+		if isStructuredOption(opt) then
+			return tostring(opt.Label)
+		end
+		return tostring(opt)
+	end
+
+	local function getOptionValue(opt)
+		if isStructuredOption(opt) then
+			return opt.Value
+		end
+		return opt
+	end
+
+	local function findFirstIndex(val, used)
+		if val == nil then
+			return nil
+		end
+		for i = 1, #valuesList do
+			if (not used or not used[i]) and getOptionValue(valuesList[i]) == val then
+				return i
+			end
+		end
+		return nil
+	end
+
+	local selectedIndex = nil
 	local selectedSingle = nil
-	local selectedMulti = {} -- ordered array
-	local selectedSet = {}   -- fast lookup [val] = true
+	local selectedIndices = {} -- [rowIndex] = true
+	local selectedOrder = {}   -- ordered array of row indices
 	local isOpen = false
 	local locked = false
 	local searchQuery = ""
@@ -124,6 +155,18 @@ function Dropdown.new(ctx, options)
 	local optionRows = {}
 	local rowsDirty = true
 	local lastBuiltRowHeight = nil
+
+	local function getSelectedValues()
+		local out = {}
+		for i = 1, #selectedOrder do
+			local idx = selectedOrder[i]
+			local raw = valuesList[idx]
+			if raw ~= nil then
+				table.insert(out, getOptionValue(raw))
+			end
+		end
+		return out
+	end
 
 	if ctx and ctx.Window and ctx.Window.Responsive and ctx.Window.Responsive.GetState then
 		local rState = ctx.Window.Responsive:GetState()
@@ -355,18 +398,28 @@ function Dropdown.new(ctx, options)
 	local function updateTriggerText()
 		local hasValue = false
 		if isMulti then
-			if #selectedMulti > 0 then
+			if #selectedOrder > 0 then
 				local parts = {}
-				for i = 1, #selectedMulti do
-					parts[i] = tostring(selectedMulti[i])
+				for i = 1, #selectedOrder do
+					local idx = selectedOrder[i]
+					if valuesList[idx] ~= nil then
+						table.insert(parts, getOptionLabel(valuesList[idx]))
+					end
 				end
-				selectedText.Text = table.concat(parts, ", ")
-				hasValue = true
+				if #parts > 0 then
+					selectedText.Text = table.concat(parts, ", ")
+					hasValue = true
+				else
+					selectedText.Text = placeholder
+				end
 			else
 				selectedText.Text = placeholder
 			end
 		else
-			if selectedSingle ~= nil then
+			if selectedIndex ~= nil and valuesList[selectedIndex] ~= nil then
+				selectedText.Text = getOptionLabel(valuesList[selectedIndex])
+				hasValue = true
+			elseif selectedSingle ~= nil then
 				selectedText.Text = tostring(selectedSingle)
 				hasValue = true
 			else
@@ -378,16 +431,16 @@ function Dropdown.new(ctx, options)
 
 	Theme.Bind(selectedText, {
 		TextColor3 = function(t)
-			local hasValue = isMulti and (#selectedMulti > 0) or (selectedSingle ~= nil)
+			local hasValue = isMulti and (#selectedOrder > 0) or (selectedSingle ~= nil)
 			return hasValue and t.TextPrimary or t.TextMuted
 		end,
 	}, janitor)
 
-	local function isOptionSelected(val)
+	local function isOptionSelected(index)
 		if isMulti then
-			return selectedSet[val] == true
+			return selectedIndices[index] == true
 		end
-		return selectedSingle == val
+		return selectedIndex == index
 	end
 
 	local function computeTrayHeight()
@@ -413,14 +466,14 @@ function Dropdown.new(ctx, options)
 
 		for i = 1, #optionRows do
 			local entry = optionRows[i]
-			local matches = (q == "") or (string.find(string.lower(tostring(entry.Value)), q, 1, true) ~= nil)
+			local matches = (q == "") or (string.find(string.lower(entry.LabelText), q, 1, true) ~= nil)
 			entry.Row.Visible = matches
 			entry.Row.Size = UDim2.new(1, 0, 0, rowH)
 			if matches then
 				anyVisible = true
 			end
 
-			local sel = isOptionSelected(entry.Value)
+			local sel = isOptionSelected(entry.Index)
 			entry.Check.Visible = sel
 			entry.Row.BackgroundColor3 = sel and Theme.Get("KeycapActive") or Color3.fromRGB(0, 0, 0)
 			entry.Row.BackgroundTransparency = sel and 0 or 1
@@ -437,7 +490,7 @@ function Dropdown.new(ctx, options)
 
 	local function syncValueField()
 		if isMulti then
-			handle.Value = copyArray(selectedMulti)
+			handle.Value = getSelectedValues()
 		else
 			handle.Value = selectedSingle
 		end
@@ -446,14 +499,16 @@ function Dropdown.new(ctx, options)
 	local function emitChange()
 		syncValueField()
 		if isMulti then
-			changedSignal:Fire(copyArray(selectedMulti))
+			local vals = getSelectedValues()
+			local idxs = copyArray(selectedOrder)
+			changedSignal:Fire(vals, idxs)
 			if callback then
-				Environment.SafeCall(callback, copyArray(selectedMulti))
+				Environment.SafeCall(callback, copyArray(vals), copyArray(idxs))
 			end
 		else
-			changedSignal:Fire(selectedSingle)
+			changedSignal:Fire(selectedSingle, selectedIndex)
 			if callback then
-				Environment.SafeCall(callback, selectedSingle)
+				Environment.SafeCall(callback, selectedSingle, selectedIndex)
 			end
 		end
 	end
@@ -470,16 +525,19 @@ function Dropdown.new(ctx, options)
 		searchWell.Visible = showSearchBar()
 
 		for i = 1, #valuesList do
-			local optVal = valuesList[i]
+			local rowIndex = i
+			local optRaw = valuesList[rowIndex]
+			local optVal = getOptionValue(optRaw)
+			local optLabel = getOptionLabel(optRaw)
 			local row = Creator.New("TextButton", {
-				Name = "Opt_" .. tostring(i),
+				Name = "Opt_" .. tostring(rowIndex),
 				Size = UDim2.new(1, 0, 0, rowH),
 				BackgroundColor3 = Theme.Get("KeycapActive"),
 				BackgroundTransparency = 1,
 				BorderSizePixel = 0,
 				Text = "",
 				AutoButtonColor = false,
-				LayoutOrder = i,
+				LayoutOrder = rowIndex,
 				Parent = optionsScroll,
 			})
 			Creator.Corner(row, 4)
@@ -498,7 +556,7 @@ function Dropdown.new(ctx, options)
 				Position = UDim2.fromOffset(26, 0),
 				Size = UDim2.new(1, -32, 1, 0),
 				Font = Enum.Font.GothamMedium,
-				Text = tostring(optVal),
+				Text = optLabel,
 				TextSize = 12,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextTruncate = Enum.TextTruncate.AtEnd,
@@ -507,7 +565,7 @@ function Dropdown.new(ctx, options)
 			})
 
 			row.MouseEnter:Connect(function()
-				if not isOptionSelected(optVal) then
+				if not isOptionSelected(rowIndex) then
 					Animator.Tween(row, Animator.Presets.Fast, {
 						BackgroundColor3 = Theme.Get("KeycapHover"),
 						BackgroundTransparency = 0,
@@ -515,7 +573,7 @@ function Dropdown.new(ctx, options)
 				end
 			end)
 			row.MouseLeave:Connect(function()
-				if not isOptionSelected(optVal) then
+				if not isOptionSelected(rowIndex) then
 					Animator.Tween(row, Animator.Presets.Fast, {
 						BackgroundTransparency = 1,
 					})
@@ -526,26 +584,28 @@ function Dropdown.new(ctx, options)
 					return
 				end
 				if isMulti then
-					if selectedSet[optVal] then
-						selectedSet[optVal] = nil
-						for idx = #selectedMulti, 1, -1 do
-							if selectedMulti[idx] == optVal then
-								table.remove(selectedMulti, idx)
+					if selectedIndices[rowIndex] then
+						selectedIndices[rowIndex] = nil
+						for idx = #selectedOrder, 1, -1 do
+							if selectedOrder[idx] == rowIndex then
+								table.remove(selectedOrder, idx)
 							end
 						end
 					else
-						selectedSet[optVal] = true
-						table.insert(selectedMulti, optVal)
+						selectedIndices[rowIndex] = true
+						table.insert(selectedOrder, rowIndex)
 					end
 					updateTriggerText()
 					refreshTrayVisuals()
 					emitChange()
 				else
-					if selectedSingle == optVal then
+					if selectedIndex == rowIndex then
 						if allowNone then
+							selectedIndex = nil
 							selectedSingle = nil
 						end
 					else
+						selectedIndex = rowIndex
 						selectedSingle = optVal
 					end
 					updateTriggerText()
@@ -555,8 +615,10 @@ function Dropdown.new(ctx, options)
 				end
 			end)
 
-			optionRows[i] = {
+			optionRows[rowIndex] = {
+				Index = rowIndex,
 				Value = optVal,
+				LabelText = optLabel,
 				Row = row,
 				Check = check,
 				Label = lbl,
@@ -611,38 +673,102 @@ function Dropdown.new(ctx, options)
 
 	function handle:Get()
 		if isMulti then
-			return copyArray(selectedMulti)
+			return getSelectedValues()
 		end
 		return selectedSingle
 	end
 
+	function handle:GetIndex()
+		if isMulti then
+			return copyArray(selectedOrder)
+		end
+		return selectedIndex
+	end
+
+	function handle:SetIndex(idxOrArray, silent)
+		if isMulti then
+			selectedIndices = {}
+			selectedOrder = {}
+			if type(idxOrArray) == "table" then
+				if isArrayTable(idxOrArray) then
+					for i = 1, #idxOrArray do
+						local idx = idxOrArray[i]
+						if type(idx) == "number" and idx >= 1 and idx <= #valuesList and not selectedIndices[idx] then
+							selectedIndices[idx] = true
+							table.insert(selectedOrder, idx)
+						end
+					end
+				else
+					for idx, on in pairs(idxOrArray) do
+						if on == true and type(idx) == "number" and idx >= 1 and idx <= #valuesList and not selectedIndices[idx] then
+							selectedIndices[idx] = true
+							table.insert(selectedOrder, idx)
+						end
+					end
+					table.sort(selectedOrder)
+				end
+			elseif type(idxOrArray) == "number" and idxOrArray >= 1 and idxOrArray <= #valuesList then
+				selectedIndices[idxOrArray] = true
+				table.insert(selectedOrder, idxOrArray)
+			end
+		else
+			if type(idxOrArray) == "number" and idxOrArray >= 1 and idxOrArray <= #valuesList then
+				selectedIndex = idxOrArray
+				selectedSingle = getOptionValue(valuesList[idxOrArray])
+			else
+				selectedIndex = nil
+				selectedSingle = nil
+			end
+		end
+
+		syncValueField()
+		updateTriggerText()
+		refreshTrayVisuals()
+
+		if not silent then
+			emitChange()
+		end
+		return handle
+	end
+
 	function handle:Set(val, silent)
 		if isMulti then
-			selectedMulti = {}
-			selectedSet = {}
+			selectedIndices = {}
+			selectedOrder = {}
+			local used = {}
+			local function addValue(item)
+				local idx = findFirstIndex(item, used)
+				if idx then
+					used[idx] = true
+					selectedIndices[idx] = true
+					table.insert(selectedOrder, idx)
+				end
+			end
 			if type(val) == "table" then
 				if isArrayTable(val) then
 					for i = 1, #val do
-						local item = val[i]
-						if item ~= nil and not selectedSet[item] then
-							selectedSet[item] = true
-							table.insert(selectedMulti, item)
+						if val[i] ~= nil then
+							addValue(val[i])
 						end
 					end
 				else
 					for k, v in pairs(val) do
-						if v == true and not selectedSet[k] then
-							selectedSet[k] = true
-							table.insert(selectedMulti, k)
+						if v == true then
+							addValue(k)
 						end
 					end
 				end
 			elseif val ~= nil then
-				selectedSet[val] = true
-				table.insert(selectedMulti, val)
+				addValue(val)
 			end
 		else
-			selectedSingle = val
+			if val == nil then
+				selectedIndex = nil
+				selectedSingle = nil
+			else
+				selectedIndex = findFirstIndex(val)
+				selectedSingle = val
+			end
 		end
 
 		syncValueField()
@@ -656,12 +782,57 @@ function Dropdown.new(ctx, options)
 	end
 
 	function handle:SetValues(newValues)
+		local prevMulti = isMulti and copyArray(selectedOrder) or nil
+		local prevSingleIdx = selectedIndex
+		local prevSingleVal = selectedSingle
+		local prevValuesList = valuesList
+
 		valuesList = {}
 		if type(newValues) == "table" then
 			for i = 1, #newValues do
 				valuesList[i] = newValues[i]
 			end
 		end
+
+		-- Reconcile existing selection without matching duplicate names en masse
+		if isMulti then
+			local newIndices = {}
+			local newOrder = {}
+			local used = {}
+			for i = 1, #prevMulti do
+				local oldIdx = prevMulti[i]
+				local oldRaw = prevValuesList[oldIdx]
+				if oldRaw ~= nil then
+					local oldVal = getOptionValue(oldRaw)
+					if not used[oldIdx] and valuesList[oldIdx] ~= nil and getOptionValue(valuesList[oldIdx]) == oldVal then
+						used[oldIdx] = true
+						newIndices[oldIdx] = true
+						table.insert(newOrder, oldIdx)
+					else
+						local matched = findFirstIndex(oldVal, used)
+						if matched then
+							used[matched] = true
+							newIndices[matched] = true
+							table.insert(newOrder, matched)
+						end
+					end
+				end
+			end
+			selectedIndices = newIndices
+			selectedOrder = newOrder
+		elseif prevSingleVal ~= nil then
+			if prevSingleIdx and valuesList[prevSingleIdx] ~= nil and getOptionValue(valuesList[prevSingleIdx]) == prevSingleVal then
+				selectedIndex = prevSingleIdx
+			else
+				selectedIndex = findFirstIndex(prevSingleVal)
+			end
+		else
+			selectedIndex = nil
+		end
+
+		syncValueField()
+		updateTriggerText()
+
 		if isOpen then
 			rebuildOptions()
 		else
