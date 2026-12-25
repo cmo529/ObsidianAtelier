@@ -77,7 +77,7 @@ See [examples/quickstart.lua](examples/quickstart.lua) for a concise ~55-line hu
 | [Getting Started](docs/getting-started.md) | Executor vs. Studio setup, re-execution safety (`Id`), complete starter hub, building from `src/`, troubleshooting |
 | [API Reference](docs/api-reference.md) | Complete signatures and option tables for Library, Window, Tab, Section, ConfigManager, Flags, Notifications, Icons, Theme, and Responsive |
 | [Components](docs/components.md) | All 10 components with option tables, handle methods, code examples, and mobile/touch behavior |
-| [Responsiveness & Theming](docs/responsiveness-and-theming.md) | Breakpoint rules, ASCII layout diagrams, drag/resize clamping, palette tokens, presets, custom icons, performance notes |
+| [Responsiveness & Theming](docs/responsiveness-and-theming.md) | Breakpoint rules, editable draw.io layout diagrams (`docs/diagrams/*.drawio.svg`), drag/resize clamping, palette tokens, presets, custom icons, performance notes |
 
 ---
 
@@ -88,6 +88,7 @@ ObsidianAtelier/
 ├── dist/
 │   └── ObsidianAtelier.lua          # Compiled single-file bundle
 ├── docs/
+│   ├── diagrams/                    # Editable draw.io SVG layout diagrams
 │   ├── api-reference.md
 │   ├── components.md
 │   ├── getting-started.md

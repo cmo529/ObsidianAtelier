@@ -21,69 +21,24 @@ The breakpoint engine (`Window.Responsive`) evaluates **effective window dimensi
 
 ## Layout Diagrams
 
+> [!TIP]
+> All layout diagrams are stored as **dual-format Draw.io SVG files** (`docs/diagrams/*.drawio.svg`). They render natively as crisp vectors in GitHub and Markdown viewers, and open directly as editable diagrams in [app.diagrams.net](https://app.diagrams.net/) or the VS Code Draw.io extension.
+
 ### Desktop (`width >= 560`, `height > 360`)
 
-```text
-+-----------------------------------------------------------------------+
-| (*) Obsidian Atelier  v1.0    [60 FPS · 42ms · 2 ON]  [Q]  [_]  [x]   |  <- Header (#101215)
-+---------------+-------------------------------------------------------+
-| | Farming     |  +-- Section (Col 1) ---+   +-- Section (Col 2) ---+  |
-|   Combat      |  | [Toggle]       [o ]  |   | [Slider]    [  45m ] |  |
-|   Teleports   |  | [Dropdown]   [ v ]   |   | [Input]     [ ...  ] |  |
-|   Config      |  +----------------------+   +----------------------+  |
-|               |                                                    ///|  <- Resize grip
-+---------------+-------------------------------------------------------+
-   148px rail                 2-column balanced content
-```
+![Desktop Layout Diagram](diagrams/layout-desktop.drawio.svg)
 
 ### Compact / Narrow Split (`400 <= width < 560`)
 
-```text
-+--------------------------------------------+
-| (*) Obsidian Atelier  [60 FPS · 2 ON] [_][x]|
-+------+-------------------------------------+
-| [F]  |  +-- Section (1-Column Flow) -----+ |
-| [C]  |  | [Toggle]                 [o ]  | |
-| [T]  |  | [Slider]              [  45m ] | |
-| [S]  |  | [Dropdown]              [ v ]  | |
-|      |  +--------------------------------+ |
-|      |                                  ///|
-+------+-------------------------------------+
- 46px             single column
-```
+![Compact Layout Diagram](diagrams/layout-compact.drawio.svg)
 
 ### Mobile Landscape (`height <= 360`, `width >= 400`)
 
-```text
-+------------------------------------------------------------------+
-| (*) Obsidian Atelier         [60 FPS · 2 ON]        [Q] [_] [x]  |
-+------+-----------------------------------------------------------+
-| [F]  |  +-- Section (Full-Width 1-Column, Max Vertical Room) --+ |
-| [C]  |  | [Toggle]                                       [o ]  | |
-| [T]  |  | [Slider]                                    [  45m ] | |
-| [S]  |  +------------------------------------------------------+ |
-+------+-----------------------------------------------------------+
- 46px dock rail preserves precious vertical screen space
-```
+![Mobile Landscape Layout Diagram](diagrams/layout-landscape.drawio.svg)
 
 ### Mobile Portrait (`width < 400`)
 
-```text
-+--------------------------------+
-| (*) Obsidian     [Q] [_] [x]   |  <- Compact header
-+--------------------------------+
-| +-- Section (44px+ Rows) ----+ |
-| | [Toggle]             [o ]  | |  <- >= 44px touch targets
-| |                            | |
-| | [Slider]          [ 45m ]  | |
-| |                            | |
-| | [Primary Button]           | |
-| +----------------------------+ |
-+--------------------------------+
-|  [F]    [C]    [T]    [Cfg]    |  <- 48px bottom thumb-zone bar
-|  Farm  Combat   TP    Config   |     (44px+ tap targets)
-+--------------------------------+
-```
+![Mobile Portrait Layout Diagram](diagrams/layout-mobile.drawio.svg)
 
 ---
 
