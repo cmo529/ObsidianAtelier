@@ -36,6 +36,7 @@ function Tab.new(window, opts)
 		CanvasSize = UDim2.fromOffset(0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 4,
+		VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
 		ScrollBarImageColor3 = Theme.Get("Rim"),
 		ScrollBarImageTransparency = 0.2,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -53,7 +54,20 @@ function Tab.new(window, opts)
 		page.Parent = window._contentContainer
 	end
 
-	local pagePad = Creator.Padding(page, 12, 12, 12, 12)
+	-- Wrapper Frame keeps UIPadding inside a regular Frame so ScrollingFrame
+	-- does not shift Scale=1 children past the right edge.
+	local canvasWrap = Creator.New("Frame", {
+		Name = "CanvasWrap",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = false,
+	})
+	canvasWrap.Parent = page
+	self._canvasWrap = canvasWrap
+
+	local pagePad = Creator.Padding(canvasWrap, 12, 12, 12, 12)
 	self._pagePad = pagePad
 
 	-- Single-column flow container (used for compact, landscape, and mobile)
@@ -65,7 +79,7 @@ function Tab.new(window, opts)
 		BorderSizePixel = 0,
 		Visible = false,
 	})
-	singleCol.Parent = page
+	singleCol.Parent = canvasWrap
 	Creator.List(
 		singleCol,
 		Enum.FillDirection.Vertical,
@@ -85,7 +99,7 @@ function Tab.new(window, opts)
 		BorderSizePixel = 0,
 		Visible = true,
 	})
-	twoCol.Parent = page
+	twoCol.Parent = canvasWrap
 	self._twoCol = twoCol
 
 	local leftCol = Creator.New("Frame", {

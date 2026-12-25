@@ -316,6 +316,7 @@ function Dropdown.new(ctx, options)
 		CanvasSize = UDim2.fromOffset(0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 3,
+		VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
 		ScrollBarImageColor3 = Theme.Get("Rim"),
 		LayoutOrder = 2,
 		Parent = tray,

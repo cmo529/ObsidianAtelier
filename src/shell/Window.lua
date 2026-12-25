@@ -604,6 +604,7 @@ function Window:_buildNavContainers()
 		CanvasSize = UDim2.fromOffset(0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 2,
+		VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
 		ScrollBarImageColor3 = Theme.Get("Rim"),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
@@ -611,9 +612,18 @@ function Window:_buildNavContainers()
 		ZIndex = 6,
 	})
 	sidebarScroll.Parent = sidebar
-	Creator.Padding(sidebarScroll, 8, 8, 8, 8)
+	local sidebarInner = Creator.New("Frame", {
+		Name = "SidebarInner",
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 6,
+	})
+	sidebarInner.Parent = sidebarScroll
+	Creator.Padding(sidebarInner, 8, 8, 8, 8)
 	Creator.List(
-		sidebarScroll,
+		sidebarInner,
 		Enum.FillDirection.Vertical,
 		4,
 		Enum.HorizontalAlignment.Left,
@@ -621,7 +631,7 @@ function Window:_buildNavContainers()
 		Enum.SortOrder.LayoutOrder
 	)
 	Theme.Bind(sidebarScroll, { ScrollBarImageColor3 = "Rim" }, self.Janitor)
-	self._sidebarScroll = sidebarScroll
+	self._sidebarScroll = sidebarInner
 
 	-- 2. Compact / Landscape 46px left icon-only rail
 	local rail = Creator.New("Frame", {
@@ -865,6 +875,7 @@ function Window:_buildSearchPanel()
 		CanvasSize = UDim2.fromOffset(0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollBarThickness = 4,
+		VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
 		ScrollBarImageColor3 = Theme.Get("Rim"),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
