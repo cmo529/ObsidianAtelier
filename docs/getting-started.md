@@ -76,10 +76,11 @@ local Obsidian = loadstring(game:HttpGet(
 
 local Window = Obsidian:CreateWindow({
     Title = "Atelier Starter",
-    Subtitle = "v1.0.0",
+    Subtitle = "v1.1.0",
     Icon = "home",
     Id = "AtelierStarter_Main",
     Folder = "AtelierStarter",
+    AutoFlag = true,
     Size = UDim2.fromOffset(680, 460),
     Theme = "Obsidian",
     ToggleKey = Enum.KeyCode.RightShift,

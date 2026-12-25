@@ -1,6 +1,6 @@
 # API Reference
 
-Complete reference for Obsidian Atelier `v1.0.0`. All optional fields are marked with `?`.
+Complete reference for Obsidian Atelier `v1.1.0`. All optional fields are marked with `?`.
 
 ---
 
@@ -12,8 +12,9 @@ Returned by executing `dist/ObsidianAtelier.lua`.
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `Obsidian.Version` | `string` | Library version string (`"1.0.0"`). |
+| `Obsidian.Version` | `string` | Library version string (`"1.1.0"`). |
 | `Obsidian.Flags` | `table` | Live dictionary mapping `flagName (string) -> componentHandle`. Shared with windows and `ConfigManager`. |
+| `Obsidian.Values` | `table` | Live metatable proxy over `Obsidian.Flags`. Read values directly (`Obsidian.Values.AutoFarm`) or assign (`Obsidian.Values.AutoFarm = true`) to invoke `:Set()`. |
 | `Obsidian.Theme` | `table` | Theme controller module (see [Theme](#theme-obsidiantheme)). |
 | `Obsidian.Icons` | `table` | Icon registry and renderer module (see [Icons](#icons-obsidianicons)). |
 
@@ -21,12 +22,16 @@ Returned by executing `dist/ObsidianAtelier.lua`.
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `:CreateWindow` | `(opts: table) -> Window` | Creates and registers a new window (destroys any existing window with the same `Id`). |
-| `:Notify` | `(opts: table)` | Displays a toast notification using the active window or a standalone notifier. |
+| `:CreateWindow` | `(optsOrTitle: table \| string, extraOpts?: table) -> Window` | Creates and registers a new window (destroys any existing window with the same `Id`). Supports shorthand `CreateWindow("Title", opts)`. |
+| `:Notify` | `(optsOrTitle: table \| string, content?: string, type?: string, duration?: number, icon?: string)` | Displays a toast notification. Supports shorthand `Notify("Title", "Body", "Success", 3)`. |
+| `:GetFlag` | `(name: string, default?: any) -> any` | Returns the current value of `name` from `Obsidian.Values`, or `default` if `nil`. |
+| `:SetFlag` | `(name: string, value: any, silent?: boolean) -> boolean` | Updates a registered flag handle via `:Set()`, returning `true` if found. |
+| `:WatchFlag` | `(name: string, fn: (val) -> ()) -> connection` | Watches a flag immediately if registered, or queues until it is registered. |
+| `:OnUnload` | `(fn: () -> ()) -> connection` | Registers a cleanup callback invoked once during `Obsidian:DestroyAll()`. |
 | `:SetTheme` | `(nameOrTable: string \| table)` | Switches the active theme preset or applies a full custom token table. |
 | `:SetAccent` | `(color3: Color3)` | Updates the `Accent` token live across all bound elements. |
 | `:CreateConfigManager` | `(folder?: string) -> ConfigManager` | Creates a `ConfigManager` bound to `Obsidian.Flags`. |
-| `:DestroyAll` | `()` | Destroys all active windows and cleans up standalone notifications. |
+| `:DestroyAll` | `()` | Runs unload callbacks, destroys all active windows, and cleans up standalone notifications. |
 
 #### `Obsidian:CreateWindow(opts)` Options
 
@@ -46,6 +51,7 @@ Returned by executing `dist/ObsidianAtelier.lua`.
 | `Telemetry` | `boolean?` | `true` | Shows FPS · ping · active count pill in header (pauses when hidden/minimized). |
 | `Search` | `boolean?` | `true` | Enables live cross-tab search in the header. |
 | `AutoShow` | `boolean?` | `true` | Shows the window immediately upon creation. |
+| `AutoFlag` | `boolean?` | `false` | Automatically derives PascalCase `Flag` names from stateful control titles when `Flag` is omitted (e.g., `"Auto Farm"` → `"AutoFarm"`). |
 | `MinimizedText` | `string?` | `"OA"` | Label shown inside the floating pill when minimized. |
 
 ---
@@ -64,17 +70,26 @@ Returned by `Obsidian:CreateWindow(opts)`.
 | `Window.Responsive` | `Responsive` | Responsive breakpoint and drag/resize manager instance. |
 | `Window.Janitor` | `Janitor` | Cleanup manager owning all window connections and instances. |
 | `Window.Config` | `ConfigManager` | Pre-configured `ConfigManager` bound to `Folder` and `Obsidian.Flags`. |
-| `Window.Flags` | `table` | Reference to the flags dictionary. |
+| `Window.Flags` | `table` | Reference to the window's flags dictionary. |
+| `Window.Values` | `table` | Live metatable proxy over `Window.Flags` for direct value reads/writes. |
 | `Window.Tabs` | `table` | Ordered array of `Tab` objects. |
 
 ### Methods
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `:Tab` | `(opts: { Title: string, Icon?: string, Badge?: string\|number }) -> Tab` | Adds a new tab to navigation and returns the `Tab` handle. |
-| `:SelectTab` | `(tabOrIndex: Tab \| number)` | Switches the active tab by handle or 1-based index. |
+| `:Tab` | `(optsOrTitle: table \| string, icon?: string, badge?: string\|number) -> Tab` | Adds a new tab. Supports shorthand `Window:Tab("Main", "home", "NEW")`. |
+| `:SelectTab` | `(tabOrIndex: Tab \| number \| string)` | Switches the active tab by handle, 1-based index, or title. |
 | `:Divider` | `()` | Adds a horizontal divider inside the tab navigation rail. |
-| `:Notify` | `(opts: table)` | Displays a toast notification (see [Notifications](#notifications)). |
+| `:Notify` | `(optsOrTitle: table \| string, content?: string, type?: string, duration?: number, icon?: string)` | Displays a toast notification (supports shorthand args). |
+| `:GetFlag` | `(name: string, default?: any) -> any` | Reads `Window.Values[name]` or returns `default`. |
+| `:SetFlag` | `(name: string, value: any, silent?: boolean) -> boolean` | Writes a registered flag handle via `:Set()`. |
+| `:WatchFlag` | `(name: string, fn: (val) -> ()) -> connection` | Watches a flag now or once registered. |
+| `:OnUnload` | `(fn: () -> ()) -> connection` | Runs `fn` cleanly once when `Window:Destroy()` executes. |
+| `:AddConfigSection` | `(tab: Tab, opts?: table) -> table` | Builds a complete Config Profiles section wired to `Window.Config`. Returns `{ Section, ProfileInput, ProfilePicker, AutoLoadLabel, AutoSaveToggle, Refresh }`. |
+| `:AddThemeSection` | `(tab: Tab, opts?: table) -> table` | Builds an Appearance + optional Window Controls section. Returns `{ Section, ThemeDropdown, AccentPicker, ToggleKeybind, MinimizeButton, DestroyButton }`. |
+| `:AddSettingsTab` | `(opts?: table) -> table` | Adds a ready-made 2-column Settings tab (`Title="Settings"`, `ShowConfig=true`, `ShowTheme=true`, `ShowWindowControls=true`, `AutoLoad=true`). Returns `{ Tab, Config, Theme }`. |
+| `:Build` | `(schema: { table }) -> { Tabs, Sections, Controls }` | Builds tabs, sections, and controls declaratively from a Lua table schema. |
 | `:Minimize` | `(bool?: boolean)` | Sets minimized state, or toggles it if `bool` is omitted. |
 | `:Toggle` | `()` | Toggles window visibility. |
 | `:SetVisible` | `(bool: boolean)` | Shows or hides the window (pauses telemetry while hidden). |
@@ -95,7 +110,7 @@ Returned by `Window:Tab(opts)`.
 
 | Method | Signature | Description |
 | --- | --- | --- |
-| `:Section` | `(opts: { Title: string, Icon?: string, Collapsible?: boolean, Collapsed?: boolean, Column?: 1\|2 }) -> Section` | Creates a grouped section card. On `desktop`, auto-balances across 2 columns unless `Column` is specified. |
+| `:Section` | `(optsOrTitle: table \| string, icon?: string, column?: 1\|2) -> Section` | Creates a grouped section card. Supports shorthand `Tab:Section("Title", "icon", 1)`. On `desktop`, auto-balances across 2 columns unless `Column` is specified. |
 | `:Select` | `()` | Selects this tab. |
 | `:SetVisible` | `(bool: boolean)` | Shows or hides the tab button and page. |
 | `:SetTitle` | `(str: string)` | Updates the tab label. |

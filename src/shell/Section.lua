@@ -315,44 +315,195 @@ function Section:_registerComponent(handle)
 	return handle
 end
 
-function Section:Toggle(opts)
-	return self:_registerComponent(Toggle.new(self:_makeCtx(), opts or {}))
+local function deriveFlag(window, title)
+	local raw = tostring(title or "")
+	local out = {}
+	for word in string.gmatch(raw, "[%w]+") do
+		table.insert(out, string.upper(string.sub(word, 1, 1)) .. string.sub(word, 2))
+	end
+	local base = table.concat(out, "")
+	if base == "" then
+		return nil
+	end
+	if not window or not window.Flags or window.Flags[base] == nil then
+		return base
+	end
+	local n = 2
+	while window.Flags[base .. "_" .. tostring(n)] ~= nil do
+		n = n + 1
+	end
+	return base .. "_" .. tostring(n)
 end
 
-function Section:Slider(opts)
-	return self:_registerComponent(Slider.new(self:_makeCtx(), opts or {}))
+function Section:_applyAutoFlag(opts, stateful)
+	if not stateful then
+		return opts
+	end
+	if opts.Flag == true or (opts.Flag == nil and self.Window and self.Window._autoFlag) then
+		local label = opts.Title or opts.Text
+		if label and label ~= "" then
+			opts.Flag = deriveFlag(self.Window, label)
+		end
+	end
+	return opts
 end
 
-function Section:Dropdown(opts)
-	return self:_registerComponent(Dropdown.new(self:_makeCtx(), opts or {}))
+function Section:Toggle(optsOrTitle, defaultOrCb, cb)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = { Title = tostring(optsOrTitle or "Toggle") }
+		if type(defaultOrCb) == "function" then
+			opts.Default = false
+			opts.Callback = defaultOrCb
+		else
+			opts.Default = defaultOrCb == true
+			opts.Callback = cb
+		end
+	end
+	return self:_registerComponent(Toggle.new(self:_makeCtx(), self:_applyAutoFlag(opts, true)))
 end
 
-function Section:Button(opts)
-	return self:_registerComponent(Button.new(self:_makeCtx(), opts or {}))
+function Section:Slider(optsOrTitle, minVal, maxVal, defaultOrCb, cb)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = {
+			Title = tostring(optsOrTitle or "Slider"),
+			Min = tonumber(minVal) or 0,
+			Max = tonumber(maxVal) or 100,
+		}
+		if type(defaultOrCb) == "function" then
+			opts.Default = opts.Min
+			opts.Callback = defaultOrCb
+		else
+			opts.Default = tonumber(defaultOrCb) or opts.Min
+			opts.Callback = cb
+		end
+	end
+	return self:_registerComponent(Slider.new(self:_makeCtx(), self:_applyAutoFlag(opts, true)))
 end
 
-function Section:Input(opts)
-	return self:_registerComponent(Input.new(self:_makeCtx(), opts or {}))
+function Section:Dropdown(optsOrTitle, values, defaultOrCb, cb)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = {
+			Title = tostring(optsOrTitle or "Dropdown"),
+			Values = type(values) == "table" and values or {},
+		}
+		if type(defaultOrCb) == "function" then
+			opts.Callback = defaultOrCb
+		else
+			opts.Default = defaultOrCb
+			opts.Callback = cb
+		end
+	end
+	return self:_registerComponent(Dropdown.new(self:_makeCtx(), self:_applyAutoFlag(opts, true)))
 end
 
-function Section:Keybind(opts)
-	return self:_registerComponent(Keybind.new(self:_makeCtx(), opts or {}))
+function Section:Button(optsOrTitle, cb, variant)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = {
+			Title = tostring(optsOrTitle or "Button"),
+			Callback = cb,
+			Variant = variant,
+		}
+	end
+	return self:_registerComponent(Button.new(self:_makeCtx(), opts))
 end
 
-function Section:Colorpicker(opts)
-	return self:_registerComponent(Colorpicker.new(self:_makeCtx(), opts or {}))
+function Section:Input(optsOrTitle, placeholderOrCb, cb)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = { Title = tostring(optsOrTitle or "Input") }
+		if type(placeholderOrCb) == "function" then
+			opts.Callback = placeholderOrCb
+		else
+			opts.Placeholder = placeholderOrCb
+			opts.Callback = cb
+		end
+	end
+	return self:_registerComponent(Input.new(self:_makeCtx(), self:_applyAutoFlag(opts, true)))
 end
 
-function Section:Paragraph(opts)
-	return self:_registerComponent(Display.Paragraph.new(self:_makeCtx(), opts or {}))
+function Section:Keybind(optsOrTitle, defaultOrCb, cb)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = { Title = tostring(optsOrTitle or "Keybind") }
+		if type(defaultOrCb) == "function" then
+			opts.Callback = defaultOrCb
+		else
+			opts.Default = defaultOrCb
+			opts.Callback = cb
+		end
+	end
+	return self:_registerComponent(Keybind.new(self:_makeCtx(), self:_applyAutoFlag(opts, true)))
 end
 
-function Section:Label(opts)
-	return self:_registerComponent(Display.Label.new(self:_makeCtx(), opts or {}))
+function Section:Colorpicker(optsOrTitle, defaultOrCb, cb)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = { Title = tostring(optsOrTitle or "Color") }
+		if type(defaultOrCb) == "function" then
+			opts.Callback = defaultOrCb
+		else
+			opts.Default = defaultOrCb
+			opts.Callback = cb
+		end
+	end
+	return self:_registerComponent(Colorpicker.new(self:_makeCtx(), self:_applyAutoFlag(opts, true)))
 end
 
-function Section:Divider(opts)
-	return self:_registerComponent(Display.Divider.new(self:_makeCtx(), opts or {}))
+function Section:Paragraph(optsOrTitle, content, variant)
+	local opts
+	if type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	else
+		opts = {
+			Title = tostring(optsOrTitle or "Note"),
+			Content = content ~= nil and tostring(content) or "",
+			Variant = variant,
+		}
+	end
+	return self:_registerComponent(Display.Paragraph.new(self:_makeCtx(), opts))
+end
+
+function Section:Label(optsOrText, color)
+	local opts
+	if type(optsOrText) == "table" then
+		opts = optsOrText
+	else
+		opts = {
+			Text = tostring(optsOrText or ""),
+			Color = color,
+		}
+	end
+	return self:_registerComponent(Display.Label.new(self:_makeCtx(), opts))
+end
+
+function Section:Divider(optsOrText)
+	local opts
+	if type(optsOrText) == "table" then
+		opts = optsOrText
+	elseif optsOrText ~= nil then
+		opts = { Text = tostring(optsOrText) }
+	else
+		opts = {}
+	end
+	return self:_registerComponent(Display.Divider.new(self:_makeCtx(), opts))
 end
 
 function Section:SetTitle(str)

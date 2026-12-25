@@ -10,7 +10,7 @@ local Window = require("shell/Window")
 local Notifications = require("shell/Notifications")
 
 local Obsidian = {
-	Version = "1.0.0",
+	Version = "1.1.0",
 	Flags = {},
 	Theme = Theme,
 	Icons = Icons,
@@ -18,7 +18,47 @@ local Obsidian = {
 	_activeWindow = nil,
 	_standaloneGui = nil,
 	_standaloneNotifier = nil,
+	_flagWatchers = {},
+	_unloadCallbacks = {},
 }
+
+-- Live value proxy: read Obsidian.Values.AutoFarm or write Obsidian.Values.AutoFarm = true
+Obsidian.Values = setmetatable({}, {
+	__index = function(_, key)
+		local handle = Obsidian.Flags[key]
+		if type(handle) == "table" and type(handle.Get) == "function" then
+			return handle:Get()
+		elseif type(handle) == "table" and handle.Value ~= nil then
+			return handle.Value
+		end
+		return handle
+	end,
+	__newindex = function(_, key, val)
+		local handle = Obsidian.Flags[key]
+		if type(handle) == "table" and type(handle.Set) == "function" then
+			handle:Set(val)
+		else
+			Obsidian.Flags[key] = val
+		end
+	end,
+})
+
+local function makeDisconnectHandle(onDisconnect)
+	local handle
+	local function disconnect()
+		if not handle or not handle.Connected then
+			return
+		end
+		handle.Connected = false
+		onDisconnect()
+	end
+	handle = {
+		Connected = true,
+		Disconnect = disconnect,
+		Destroy = disconnect,
+	}
+	return handle
+end
 
 local function getLiveWindow(self)
 	if self._activeWindow and not self._activeWindow._destroyed then
@@ -51,19 +91,128 @@ local function ensureStandaloneNotifier(self)
 	return self._standaloneNotifier
 end
 
-function Obsidian:CreateWindow(opts)
-	local win = Window.new(self, opts or {})
+function Obsidian:CreateWindow(optsOrTitle, extraOpts)
+	local opts = {}
+	if type(optsOrTitle) == "string" then
+		if type(extraOpts) == "table" then
+			for k, v in pairs(extraOpts) do
+				opts[k] = v
+			end
+		end
+		opts.Title = optsOrTitle
+	elseif type(optsOrTitle) == "table" then
+		opts = optsOrTitle
+	end
+	local win = Window.new(self, opts)
 	table.insert(self._windows, win)
 	self._activeWindow = win
 	return win
 end
 
-function Obsidian:Notify(opts)
+function Obsidian:Notify(optsOrTitle, content, notifyType, duration, icon)
+	local opts = optsOrTitle
+	if type(optsOrTitle) == "string" then
+		opts = {
+			Title = optsOrTitle,
+			Content = content,
+			Type = notifyType,
+			Duration = duration,
+			Icon = icon,
+		}
+	end
 	local win = getLiveWindow(self)
 	if win then
 		return win:Notify(opts)
 	end
 	return ensureStandaloneNotifier(self):Notify(opts)
+end
+
+function Obsidian:GetFlag(name, default)
+	local val = self.Values[name]
+	if val == nil then
+		return default
+	end
+	return val
+end
+
+function Obsidian:SetFlag(name, value, silent)
+	local handle = self.Flags[name]
+	if type(handle) == "table" and type(handle.Set) == "function" then
+		handle:Set(value, silent)
+		return true
+	end
+	return false
+end
+
+function Obsidian:_notifyFlagRegistered(name, handle)
+	local bucket = self._flagWatchers[name]
+	if not bucket or type(handle) ~= "table" or type(handle.OnChanged) ~= "function" then
+		return
+	end
+	for i = 1, #bucket do
+		local entry = bucket[i]
+		if entry and entry.Active and not entry.Conn then
+			entry.Conn = handle:OnChanged(entry.Fn)
+		end
+	end
+end
+
+function Obsidian:WatchFlag(name, fn)
+	if type(name) ~= "string" or name == "" or type(fn) ~= "function" then
+		return makeDisconnectHandle(function() end)
+	end
+	local entry = {
+		Fn = fn,
+		Active = true,
+		Conn = nil,
+	}
+	local existing = self.Flags[name]
+	if type(existing) == "table" and type(existing.OnChanged) == "function" then
+		entry.Conn = existing:OnChanged(fn)
+	end
+	local bucket = self._flagWatchers[name]
+	if not bucket then
+		bucket = {}
+		self._flagWatchers[name] = bucket
+	end
+	table.insert(bucket, entry)
+
+	return makeDisconnectHandle(function()
+		entry.Active = false
+		if entry.Conn and entry.Conn.Disconnect then
+			entry.Conn:Disconnect()
+			entry.Conn = nil
+		end
+		local list = self._flagWatchers[name]
+		if list then
+			for i = #list, 1, -1 do
+				if list[i] == entry then
+					table.remove(list, i)
+					break
+				end
+			end
+			if #list == 0 then
+				self._flagWatchers[name] = nil
+			end
+		end
+	end)
+end
+
+function Obsidian:OnUnload(fn)
+	if type(fn) ~= "function" then
+		return makeDisconnectHandle(function() end)
+	end
+	local entry = { Fn = fn, Active = true }
+	table.insert(self._unloadCallbacks, entry)
+	return makeDisconnectHandle(function()
+		entry.Active = false
+		for i = #self._unloadCallbacks, 1, -1 do
+			if self._unloadCallbacks[i] == entry then
+				table.remove(self._unloadCallbacks, i)
+				break
+			end
+		end
+	end)
 end
 
 function Obsidian:SetTheme(nameOrTable)
@@ -79,6 +228,17 @@ function Obsidian:CreateConfigManager(folder)
 end
 
 function Obsidian:DestroyAll()
+	-- Run library-level unload callbacks once
+	local callbacks = self._unloadCallbacks
+	self._unloadCallbacks = {}
+	for i = 1, #callbacks do
+		local entry = callbacks[i]
+		if entry and entry.Active and type(entry.Fn) == "function" then
+			entry.Active = false
+			Environment.SafeCall(entry.Fn)
+		end
+	end
+
 	for i = #self._windows, 1, -1 do
 		local win = self._windows[i]
 		if win and win.Destroy then

@@ -240,8 +240,17 @@ function Tab:_placeSection(sec)
 	sec.Instance.Parent = (leftWeight <= rightWeight) and self._leftCol or self._rightCol
 end
 
-function Tab:Section(opts)
-	opts = opts or {}
+function Tab:Section(optsOrTitle, icon, column)
+	local opts
+	if type(optsOrTitle) == "string" then
+		opts = {
+			Title = optsOrTitle,
+			Icon = icon,
+			Column = column,
+		}
+	else
+		opts = optsOrTitle or {}
+	end
 	self._sectionCounter = self._sectionCounter + 1
 	opts._order = opts._order or self._sectionCounter
 
@@ -263,44 +272,44 @@ function Tab:_ensureImplicitSection()
 end
 
 -- Direct component factory methods (delegate into implicit chromeless section)
-function Tab:Toggle(opts)
-	return self:_ensureImplicitSection():Toggle(opts)
+function Tab:Toggle(...)
+	return self:_ensureImplicitSection():Toggle(...)
 end
 
-function Tab:Slider(opts)
-	return self:_ensureImplicitSection():Slider(opts)
+function Tab:Slider(...)
+	return self:_ensureImplicitSection():Slider(...)
 end
 
-function Tab:Dropdown(opts)
-	return self:_ensureImplicitSection():Dropdown(opts)
+function Tab:Dropdown(...)
+	return self:_ensureImplicitSection():Dropdown(...)
 end
 
-function Tab:Button(opts)
-	return self:_ensureImplicitSection():Button(opts)
+function Tab:Button(...)
+	return self:_ensureImplicitSection():Button(...)
 end
 
-function Tab:Input(opts)
-	return self:_ensureImplicitSection():Input(opts)
+function Tab:Input(...)
+	return self:_ensureImplicitSection():Input(...)
 end
 
-function Tab:Keybind(opts)
-	return self:_ensureImplicitSection():Keybind(opts)
+function Tab:Keybind(...)
+	return self:_ensureImplicitSection():Keybind(...)
 end
 
-function Tab:Colorpicker(opts)
-	return self:_ensureImplicitSection():Colorpicker(opts)
+function Tab:Colorpicker(...)
+	return self:_ensureImplicitSection():Colorpicker(...)
 end
 
-function Tab:Paragraph(opts)
-	return self:_ensureImplicitSection():Paragraph(opts)
+function Tab:Paragraph(...)
+	return self:_ensureImplicitSection():Paragraph(...)
 end
 
-function Tab:Label(opts)
-	return self:_ensureImplicitSection():Label(opts)
+function Tab:Label(...)
+	return self:_ensureImplicitSection():Label(...)
 end
 
-function Tab:Divider(opts)
-	return self:_ensureImplicitSection():Divider(opts)
+function Tab:Divider(...)
+	return self:_ensureImplicitSection():Divider(...)
 end
 
 function Tab:Select()

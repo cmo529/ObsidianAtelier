@@ -1,6 +1,19 @@
 # Components
 
-Every component can be created on either a `Tab` or a `Section` (e.g., `Section:Toggle(opts)` or `Tab:Toggle(opts)`). All interactive handles share the common methods documented in [Common Component Handle API](api-reference.md#common-component-handle-api): `:Get()`, `:Set(val, silent?)`, `:OnChanged(fn)`, `:SetTitle(str)`, `:SetDesc(str)`, `:SetVisible(bool)`, `:Lock(reason?)`, `:Unlock()`, `:ApplyResponsive(bp, state)`, and `:Destroy()`.
+Every component can be created on either a `Tab` or a `Section` using either the **options table** form (`Section:Toggle({ Title = ... })`) or **positional shorthand** (`Section:Toggle("Auto Farm", false, cb)`). Setting `AutoFlag = true` on `CreateWindow` (or `Flag = true` on any stateful control) automatically derives a PascalCase flag name from `Title`.
+
+| Component | Shorthand Signature |
+| --- | --- |
+| `Toggle` | `:Toggle(title, defaultOrCb?, cb?)` |
+| `Slider` | `:Slider(title, min, max, defaultOrCb?, cb?)` |
+| `Dropdown` | `:Dropdown(title, values, defaultOrCb?, cb?)` |
+| `Button` | `:Button(title, cb?, variant?)` |
+| `Input` | `:Input(title, placeholderOrCb?, cb?)` |
+| `Keybind` | `:Keybind(title, defaultOrCb?, cb?)` |
+| `Colorpicker` | `:Colorpicker(title, defaultOrCb?, cb?)` |
+| `Paragraph` | `:Paragraph(title, content?, variant?)` |
+| `Label` | `:Label(text, color?)` |
+| `Divider` | `:Divider(text?)` |
 
 Callbacks are always executed safely inside `pcall` (`SafeCall`).
 
@@ -19,8 +32,17 @@ Mechanical rocker switch inside a recessed `#101215` well paired with a glowing 
 | `Default` / `Value` | `boolean?` | `false` | Initial on/off state. |
 | `Flag` | `string?` | `nil` | Flag key for `Obsidian.Flags` and `ConfigManager`. |
 | `Callback` | `(value: boolean) -> ()?` | `nil` | Fired when toggled. |
+| `Loop` | `(() -> boolean?)?` | `nil` | Optional autofarm loop run while enabled (wrapped in `SafeCall`). Stops cleanly on toggle OFF, `:Destroy()`, or if it returns `false`. |
+| `Interval` | `(number \| () -> number)?` | `0.1` | Delay in seconds between `Loop` ticks (min `0.03s`), or a getter function called each tick. |
 | `Locked` | `boolean?` | `false` | Starts locked if `true`. |
 | `LockReason` | `string?` | `nil` | Optional lock tooltip/badge text. |
+
+### Extra Handle Methods
+
+| Method | Description |
+| --- | --- |
+| `:BindLoop(intervalOrFn, fn?)` | Attaches or replaces the lifecycle-safe autofarm loop (`toggle:BindLoop(0.25, fn)` or `toggle:BindLoop(fn)`). |
+| `:UnbindLoop()` | Removes and stops any bound loop immediately. |
 
 ### Example
 
@@ -30,8 +52,9 @@ local AutoLoot = Section:Toggle({
     Desc = "Collects dropped items within range.",
     Default = false,
     Flag = "AutoLoot",
-    Callback = function(state)
-        print("Auto Loot:", state)
+    Interval = 0.2,
+    Loop = function()
+        -- runs safely while Auto Loot is ON; return false to auto-stop
     end,
 })
 

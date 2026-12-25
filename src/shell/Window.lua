@@ -103,6 +103,7 @@ function Window.new(lib, opts)
 	self._toggleKey = resolveKeyCode(opts.ToggleKey ~= nil and opts.ToggleKey or Enum.KeyCode.RightShift)
 	self._telemetryEnabled = opts.Telemetry ~= false
 	self._searchEnabled = opts.Search ~= false
+	self._autoFlag = opts.AutoFlag == true
 	self._minimizedText = tostring(opts.MinimizedText or "OA")
 
 	-- Apply initial Theme / Accent before creating bound UI elements
@@ -135,9 +136,29 @@ function Window.new(lib, opts)
 
 	self.Janitor = Janitor.new()
 	self.Flags = {}
+	self.Values = setmetatable({}, {
+		__index = function(_, key)
+			local handle = self.Flags[key]
+			if type(handle) == "table" and type(handle.Get) == "function" then
+				return handle:Get()
+			elseif type(handle) == "table" and handle.Value ~= nil then
+				return handle.Value
+			end
+			return handle
+		end,
+		__newindex = function(_, key, val)
+			local handle = self.Flags[key]
+			if type(handle) == "table" and type(handle.Set) == "function" then
+				handle:Set(val)
+			else
+				self.Flags[key] = val
+			end
+		end,
+	})
 	self.Tabs = {}
 	self._tabNavEntries = {}
 	self._searchables = {}
+	self._unloadCallbacks = {}
 	self._searchOpen = false
 	self._navOrderCounter = 0
 	self._activeCount = 0
@@ -1765,8 +1786,17 @@ function Window:_selectFirstVisibleTab(excludeTab)
 	self._selectedTab = nil
 end
 
-function Window:Tab(opts)
-	opts = opts or {}
+function Window:Tab(optsOrTitle, icon, badge)
+	local opts
+	if type(optsOrTitle) == "string" then
+		opts = {
+			Title = optsOrTitle,
+			Icon = icon,
+			Badge = badge,
+		}
+	else
+		opts = optsOrTitle or {}
+	end
 	local tab = Tab.new(self, opts)
 	table.insert(self.Tabs, tab)
 	self:_createTabNavButtons(tab)
@@ -1854,7 +1884,17 @@ function Window:SelectTab(tabOrIndex)
 	end
 end
 
-function Window:Notify(opts)
+function Window:Notify(optsOrTitle, content, notifyType, duration, icon)
+	local opts = optsOrTitle
+	if type(optsOrTitle) == "string" then
+		opts = {
+			Title = optsOrTitle,
+			Content = content,
+			Type = notifyType,
+			Duration = duration,
+			Icon = icon,
+		}
+	end
 	if self.Notifications then
 		return self.Notifications:Notify(opts)
 	end
@@ -1954,7 +1994,62 @@ function Window:RegisterFlag(name, handle)
 			self.Config:RegisterFlag(name, handle)
 		end)
 	end
+	if self.Lib and type(self.Lib._notifyFlagRegistered) == "function" then
+		self.Lib:_notifyFlagRegistered(name, handle)
+	end
 	self:UpdateActiveCount()
+end
+
+function Window:GetFlag(name, default)
+	local val = self.Values[name]
+	if val == nil then
+		return default
+	end
+	return val
+end
+
+function Window:SetFlag(name, value, silent)
+	local handle = self.Flags[name]
+	if type(handle) == "table" and type(handle.Set) == "function" then
+		handle:Set(value, silent)
+		return true
+	end
+	return false
+end
+
+function Window:WatchFlag(name, fn)
+	if self.Lib and type(self.Lib.WatchFlag) == "function" then
+		return self.Lib:WatchFlag(name, fn)
+	end
+	local handle = self.Flags[name]
+	if type(handle) == "table" and type(handle.OnChanged) == "function" then
+		return handle:OnChanged(fn)
+	end
+	return nil
+end
+
+function Window:OnUnload(fn)
+	if type(fn) ~= "function" then
+		return { Connected = false, Disconnect = function() end, Destroy = function() end }
+	end
+	local entry = { Fn = fn, Active = true }
+	table.insert(self._unloadCallbacks, entry)
+	local handle
+	local function disconnect()
+		if not handle or not handle.Connected then
+			return
+		end
+		handle.Connected = false
+		entry.Active = false
+		for i = #self._unloadCallbacks, 1, -1 do
+			if self._unloadCallbacks[i] == entry then
+				table.remove(self._unloadCallbacks, i)
+				break
+			end
+		end
+	end
+	handle = { Connected = true, Disconnect = disconnect, Destroy = disconnect }
+	return handle
 end
 
 function Window:RegisterSearchable(entry)
@@ -2128,11 +2223,389 @@ function Window:ApplyResponsive(state, force)
 	end
 end
 
+function Window:AddConfigSection(tab, opts)
+	opts = opts or {}
+	local sec = tab:Section({
+		Title = opts.Title or "Config Profiles",
+		Icon = opts.Icon or "save",
+		Column = opts.Column or 1,
+		Collapsible = opts.Collapsible,
+		Collapsed = opts.Collapsed,
+	})
+
+	local config = self.Config
+	if not config then
+		sec:Paragraph({
+			Title = "Config Unavailable",
+			Content = "No ConfigManager instance is attached to this window.",
+			Variant = "Warning",
+			Icon = "warning",
+		})
+		return { Section = sec }
+	end
+
+	local profileInput = sec:Input({
+		Title = "Profile Name",
+		Placeholder = "default",
+		Default = opts.DefaultProfile or "default",
+		Finished = false,
+	})
+
+	local profilePicker = sec:Dropdown({
+		Title = "Saved Profiles",
+		Values = config:List(),
+		Placeholder = "No saved profiles",
+		AllowNone = true,
+	})
+
+	local function refreshProfiles(selectName)
+		local list = config:List()
+		profilePicker:SetValues(list)
+		if selectName then
+			profilePicker:Set(selectName, true)
+		elseif #list == 0 then
+			profilePicker:Set(nil, true)
+		end
+	end
+
+	sec:Button({
+		Title = "Save Profile",
+		Variant = "Primary",
+		Icon = "save",
+		Callback = function()
+			local name = profileInput:Get()
+			if not name or name == "" then
+				name = profilePicker:Get() or "default"
+			end
+			local ok, err = config:Save(name)
+			refreshProfiles(ok and name or nil)
+			self:Notify({
+				Title = ok and "Profile Saved" or "Save Failed",
+				Content = ok and ("Saved '" .. name .. ".json'.") or tostring(err),
+				Type = ok and "Success" or "Danger",
+			})
+		end,
+	})
+
+	sec:Button({
+		Title = "Load Selected",
+		Variant = "Secondary",
+		Icon = "folder",
+		Callback = function()
+			local name = profilePicker:Get()
+			if not name or name == "" then
+				return
+			end
+			local ok, err = config:Load(name)
+			self:Notify({
+				Title = ok and "Profile Loaded" or "Load Failed",
+				Content = ok and ("Loaded '" .. name .. "'.") or tostring(err),
+				Type = ok and "Info" or "Danger",
+			})
+		end,
+	})
+
+	sec:Button({
+		Title = "Refresh Profiles",
+		Variant = "Secondary",
+		Icon = "refresh",
+		Callback = function()
+			refreshProfiles()
+			self:Notify({
+				Title = "Refreshed",
+				Content = "Found " .. tostring(#config:List()) .. " saved profile(s).",
+				Type = "Info",
+				Duration = 2,
+			})
+		end,
+	})
+
+	sec:Button({
+		Title = "Delete Selected",
+		Variant = "Danger",
+		Icon = "trash",
+		Callback = function()
+			local name = profilePicker:Get()
+			if not name or name == "" then
+				return
+			end
+			local ok, err = config:Delete(name)
+			refreshProfiles()
+			self:Notify({
+				Title = ok and "Profile Deleted" or "Delete Failed",
+				Content = ok and ("Removed '" .. name .. "'.") or tostring(err),
+				Type = ok and "Warning" or "Danger",
+			})
+		end,
+	})
+
+	sec:Divider({ Text = "Automation" })
+
+	local autoLoadLabel = sec:Label({
+		Text = "Auto-Load: " .. (config:GetAutoLoad() or "None"),
+	})
+
+	sec:Button({
+		Title = "Set Selected as Auto-Load",
+		Variant = "Secondary",
+		Icon = "star",
+		Callback = function()
+			local name = profilePicker:Get()
+			if not name or name == "" then
+				return
+			end
+			config:SetAutoLoad(name)
+			autoLoadLabel:SetText("Auto-Load: " .. (config:GetAutoLoad() or "None"))
+			self:Notify({
+				Title = "Auto-Load Set",
+				Content = "Startup profile: " .. tostring(name),
+				Type = "Success",
+				Duration = 2.5,
+			})
+		end,
+	})
+
+	sec:Button({
+		Title = "Clear Auto-Load",
+		Variant = "Secondary",
+		Icon = "x",
+		Callback = function()
+			config:SetAutoLoad(nil)
+			autoLoadLabel:SetText("Auto-Load: None")
+		end,
+	})
+
+	local autoSaveDisconnect = nil
+	local autoSaveToggle = sec:Toggle({
+		Title = "Auto-Save Active Profile",
+		Desc = "Debounces saves (1.5s) whenever any flag changes.",
+		Default = false,
+		Callback = function(enabled)
+			if autoSaveDisconnect then
+				autoSaveDisconnect()
+				autoSaveDisconnect = nil
+			end
+			if enabled then
+				local name = profilePicker:Get() or profileInput:Get() or "default"
+				if name == "" then
+					name = "default"
+				end
+				autoSaveDisconnect = config:AttachAutoSave(name, opts.AutoSaveDebounce or 1.5)
+				self:Notify({
+					Title = "Auto-Save Enabled",
+					Content = "Watching flags for '" .. name .. "'.",
+					Type = "Info",
+					Duration = 2,
+				})
+			end
+		end,
+	})
+
+	self.Janitor:Add(function()
+		if autoSaveDisconnect then
+			autoSaveDisconnect()
+			autoSaveDisconnect = nil
+		end
+	end)
+
+	return {
+		Section = sec,
+		ProfileInput = profileInput,
+		ProfilePicker = profilePicker,
+		AutoLoadLabel = autoLoadLabel,
+		AutoSaveToggle = autoSaveToggle,
+		Refresh = refreshProfiles,
+	}
+end
+
+function Window:AddThemeSection(tab, opts)
+	opts = opts or {}
+	local sec = tab:Section({
+		Title = opts.Title or "Appearance",
+		Icon = opts.Icon or "palette",
+		Column = opts.Column or 2,
+		Collapsible = opts.Collapsible,
+		Collapsed = opts.Collapsed,
+	})
+
+	local themeDropdown = sec:Dropdown({
+		Title = "Theme Preset",
+		Desc = "Switches all bound tokens live with zero rebuild.",
+		Values = Theme.GetPresets(),
+		Default = Theme.ActiveName or "Obsidian",
+		AllowNone = false,
+		Callback = function(preset)
+			if preset then
+				Theme.SetTheme(preset)
+			end
+		end,
+	})
+
+	local accentPicker = sec:Colorpicker({
+		Title = "Accent Color",
+		Desc = "Override the accent token live.",
+		Default = Theme.Get("Accent"),
+		Callback = function(color)
+			Theme.SetAccent(color)
+		end,
+	})
+
+	local toggleKeybind = nil
+	local minimizeBtn = nil
+	local destroyBtn = nil
+
+	if opts.ShowWindowControls ~= false then
+		sec:Divider({ Text = "Window Controls" })
+
+		toggleKeybind = sec:Keybind({
+			Title = "Toggle UI Keybind",
+			Default = self._toggleKey,
+			Mode = "Always",
+			ChangedCallback = function(newKey)
+				self:SetToggleKey(newKey)
+			end,
+		})
+
+		minimizeBtn = sec:Button({
+			Title = "Minimize Window",
+			Variant = "Secondary",
+			Icon = "minimize",
+			Callback = function()
+				self:Minimize(true)
+			end,
+		})
+
+		destroyBtn = sec:Button({
+			Title = "Destroy UI",
+			Variant = "Danger",
+			Icon = "close",
+			Callback = function()
+				if self.Lib and type(self.Lib.DestroyAll) == "function" then
+					self.Lib:DestroyAll()
+				else
+					self:Destroy()
+				end
+			end,
+		})
+	end
+
+	return {
+		Section = sec,
+		ThemeDropdown = themeDropdown,
+		AccentPicker = accentPicker,
+		ToggleKeybind = toggleKeybind,
+		MinimizeButton = minimizeBtn,
+		DestroyButton = destroyBtn,
+	}
+end
+
+function Window:AddSettingsTab(opts)
+	opts = opts or {}
+	local tab = self:Tab({
+		Title = opts.Title or "Settings",
+		Icon = opts.Icon or "settings",
+		Badge = opts.Badge,
+	})
+
+	local cfg = nil
+	local thm = nil
+	if opts.ShowConfig ~= false then
+		cfg = self:AddConfigSection(tab, {
+			Column = 1,
+			DefaultProfile = opts.DefaultProfile,
+			AutoSaveDebounce = opts.AutoSaveDebounce,
+		})
+	end
+	if opts.ShowTheme ~= false then
+		thm = self:AddThemeSection(tab, {
+			Column = (opts.ShowConfig ~= false) and 2 or 1,
+			ShowWindowControls = opts.ShowWindowControls,
+		})
+	end
+
+	if opts.AutoLoad ~= false and self.Config then
+		Environment.SafeCall(function()
+			self.Config:LoadAuto()
+		end)
+	end
+
+	return {
+		Tab = tab,
+		Config = cfg,
+		Theme = thm,
+	}
+end
+
+function Window:Build(schema)
+	local result = { Tabs = {}, Sections = {}, Controls = {} }
+	if type(schema) ~= "table" then
+		return result
+	end
+
+	local function buildItems(container, items)
+		if type(items) ~= "table" then
+			return
+		end
+		for _, item in ipairs(items) do
+			if type(item) == "table" then
+				local kind = item.Type
+				local ctor = kind and container[kind]
+				if type(ctor) == "function" then
+					local handle = ctor(container, item)
+					if handle then
+						table.insert(result.Controls, handle)
+						if handle.Flag and result.Controls[handle.Flag] == nil then
+							result.Controls[handle.Flag] = handle
+						end
+					end
+				elseif type(warn) == "function" then
+					warn("[ObsidianAtelier][Build] Unknown control Type: " .. tostring(kind))
+				end
+			end
+		end
+	end
+
+	for _, tabSpec in ipairs(schema) do
+		if type(tabSpec) == "table" then
+			local tab = self:Tab(tabSpec)
+			result.Tabs[tab.Title] = tab
+			table.insert(result.Tabs, tab)
+
+			if type(tabSpec.Items) == "table" then
+				buildItems(tab, tabSpec.Items)
+			end
+			if type(tabSpec.Sections) == "table" then
+				for _, secSpec in ipairs(tabSpec.Sections) do
+					if type(secSpec) == "table" then
+						local sec = tab:Section(secSpec)
+						result.Sections[sec.Title] = sec
+						table.insert(result.Sections, sec)
+						buildItems(sec, secSpec.Items)
+					end
+				end
+			end
+		end
+	end
+
+	return result
+end
+
 function Window:Destroy()
 	if self._destroyed then
 		return
 	end
 	self._destroyed = true
+
+	-- Run window-level unload callbacks once
+	local callbacks = self._unloadCallbacks or {}
+	self._unloadCallbacks = {}
+	for i = 1, #callbacks do
+		local entry = callbacks[i]
+		if entry and entry.Active and type(entry.Fn) == "function" then
+			entry.Active = false
+			Environment.SafeCall(entry.Fn)
+		end
+	end
 
 	local registry = Environment.GetGlobalRegistry()
 	if registry and registry[self._registryKey] == self then

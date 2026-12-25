@@ -91,6 +91,10 @@ function Toggle.new(ctx, options)
 	local locked = false
 	local hovered = false
 	local currentBp = "desktop"
+	local loopFn = type(options.Loop) == "function" and options.Loop or nil
+	local loopInterval = (type(options.Interval) == "number" or type(options.Interval) == "function") and options.Interval or 0.1
+	local loopGen = 0
+	local destroyed = false
 
 	if ctx and ctx.Window and ctx.Window.Responsive and ctx.Window.Responsive.GetState then
 		local rState = ctx.Window.Responsive:GetState()
@@ -333,6 +337,72 @@ function Toggle.new(ctx, options)
 		end
 	end
 
+	local function stopLoop()
+		loopGen = loopGen + 1
+	end
+
+	local function startLoop()
+		if destroyed or not state or not loopFn then
+			return
+		end
+		loopGen = loopGen + 1
+		local myGen = loopGen
+		task.spawn(function()
+			while not destroyed and state and loopGen == myGen and loopFn do
+				local ok, res = Environment.SafeCall(loopFn)
+				if not ok then
+					break
+				end
+				if res == false then
+					if loopGen == myGen and state then
+						handle:Set(false, false)
+					end
+					break
+				end
+				local delaySec = 0.1
+				if type(loopInterval) == "function" then
+					local okInt, val = Environment.SafeCall(loopInterval)
+					if okInt and type(val) == "number" then
+						delaySec = val
+					end
+				elseif type(loopInterval) == "number" then
+					delaySec = loopInterval
+				end
+				task.wait(math.max(0.03, delaySec))
+			end
+		end)
+	end
+
+	janitor:Add(function()
+		destroyed = true
+		stopLoop()
+	end)
+
+	function handle:BindLoop(intervalOrFn, fn)
+		if type(intervalOrFn) == "function" and fn == nil then
+			loopFn = intervalOrFn
+			loopInterval = 0.1
+		else
+			if type(intervalOrFn) == "number" or type(intervalOrFn) == "function" then
+				loopInterval = intervalOrFn
+			end
+			if type(fn) == "function" then
+				loopFn = fn
+			end
+		end
+		stopLoop()
+		if state and loopFn then
+			startLoop()
+		end
+		return handle
+	end
+
+	function handle:UnbindLoop()
+		loopFn = nil
+		stopLoop()
+		return handle
+	end
+
 	function handle:Get()
 		return state
 	end
@@ -344,6 +414,12 @@ function Toggle.new(ctx, options)
 		handle.IsActiveState = state
 		applyVisuals(true)
 		notifyActiveCount()
+
+		if state then
+			startLoop()
+		else
+			stopLoop()
+		end
 
 		if not silent then
 			changedSignal:Fire(state)
@@ -419,6 +495,8 @@ function Toggle.new(ctx, options)
 	end
 
 	function handle:Destroy()
+		destroyed = true
+		stopLoop()
 		janitor:Destroy()
 	end
 
@@ -450,6 +528,9 @@ function Toggle.new(ctx, options)
 	handle:ApplyResponsive(currentBp)
 	if options.Locked then
 		handle:Lock(options.LockReason)
+	end
+	if state and loopFn then
+		startLoop()
 	end
 
 	if flag and ctx and ctx.Window and ctx.Window.RegisterFlag then

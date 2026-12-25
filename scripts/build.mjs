@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, "..");
 const SRC_DIR = path.join(ROOT, "src");
 const DIST_DIR = path.join(ROOT, "dist");
 const OUT_FILE = path.join(DIST_DIR, "ObsidianAtelier.lua");
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 function collectLuaFiles(dir, baseDir = dir) {
 	const results = [];
